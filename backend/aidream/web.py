@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .config import Settings, project_root
+from .database import initialize_database
+from .model_client import build_model_client
+from .services import (
+    AgentService,
+    ConversationService,
+    MemoryService,
+    ModelProviderService,
+    ObservationService,
+    PersonaAIService,
+    PersonaService,
+    PromptService,
+    ServiceError,
+    SkillService,
+    VersionService,
+)
+
+
+class AppContext:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.model_client = build_model_client(settings)
+        self.distillation_recovery = PersonaAIService(settings.database_url, settings).resume_distillation_runs()
+
+
+def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "AIDreamAgent/1.0"
+
+        def do_OPTIONS(self) -> None:
+            self._send_json({"ok": True})
+
+        def do_GET(self) -> None:
+            self._dispatch("GET")
+
+        def do_POST(self) -> None:
+            self._dispatch("POST")
+
+        def do_DELETE(self) -> None:
+            self._dispatch("DELETE")
+
+        def log_message(self, fmt: str, *args: object) -> None:
+            print(f"[http] {self.address_string()} - {fmt % args}")
+
+        def _dispatch(self, method: str) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            try:
+                if path.startswith("/api/"):
+                    self._handle_api(method, path, query)
+                else:
+                    self._handle_static(path)
+            except ServiceError as exc:
+                self._send_json({"error": {"code": exc.code, "message": exc.message}}, status=exc.status)
+            except Exception as exc:
+                self._send_json(
+                    {"error": {"code": "internal_error", "message": str(exc)}},
+                    status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+
+        def _handle_api(self, method: str, path: str, query: dict[str, str]) -> None:
+            payload = self._read_json() if method in {"POST", "DELETE"} else {}
+            versions = VersionService(context.settings.database_url)
+            personas = PersonaService(context.settings.database_url)
+            prompts = PromptService(context.settings.database_url)
+            memory = MemoryService(context.settings.database_url)
+            conversations = ConversationService(context.settings.database_url)
+            observations = ObservationService(context.settings.database_url)
+            skills = SkillService(context.settings.database_url)
+            model_providers = ModelProviderService(
+                context.settings.database_url, context.settings.llm_timeout_seconds
+            )
+            persona_ai = PersonaAIService(context.settings.database_url, context.settings)
+
+            if method == "GET" and path == "/api/health":
+                model_settings = model_providers.list_providers()
+                active_provider = model_settings.get("active_provider")
+                chat_uses_stub = bool(context.settings.use_llm_stub and not active_provider)
+                chat_runtime = (
+                    "active_model_provider"
+                    if active_provider
+                    else ("local_stub" if context.settings.use_llm_stub else "env_model_provider")
+                )
+                self._send_json(
+                    {
+                        "ok": True,
+                        "app_env": context.settings.app_env,
+                        "database": "sqlite",
+                        "use_llm_stub": chat_uses_stub,
+                        "env_use_llm_stub": context.settings.use_llm_stub,
+                        "chat_runtime": chat_runtime,
+                        "active_provider": active_provider,
+                        "model_configured": bool(active_provider),
+                        "distillation_worker": persona_ai.distillation_worker_status(),
+                        "distillation_recovery": context.distillation_recovery,
+                    }
+                )
+                return
+
+            if path == "/api/versions" and method == "GET":
+                self._send_json({"versions": versions.list_versions()})
+                return
+            if path == "/api/versions" and method == "POST":
+                self._send_json(versions.create_version(payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/versions/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(versions.get_version(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/versions/([^/]+)/activate", path)
+            if match and method == "POST":
+                self._send_json(versions.activate(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/versions/([^/]+)/snapshot", path)
+            if match and method == "POST":
+                self._send_json(versions.create_snapshot(match.group(1), payload.get("snapshot_type", "v1_baseline")))
+                return
+            if match and method == "GET":
+                self._send_json(versions.get_snapshot(match.group(1), query.get("snapshot_type", "v1_baseline")))
+                return
+
+            if path == "/api/personas" and method == "GET":
+                self._send_json({"personas": personas.list_personas(_require_query(query, "version_id"))})
+                return
+            if path == "/api/personas" and method == "POST":
+                self._send_json(personas.create_persona(payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/corpus/import" and method == "POST":
+                self._send_json(personas.import_corpus(payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/prompts" and method == "GET":
+                self._send_json({"prompts": prompts.list_prompts(_require_query(query, "version_id"))})
+                return
+            if path == "/api/prompts" and method == "POST":
+                self._send_json(prompts.save_prompt(payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/memory-indexes" and method == "GET":
+                self._send_json({"memory_indexes": memory.list_indexes(_require_query(query, "version_id"))})
+                return
+            if path == "/api/memory-items" and method == "GET":
+                self._send_json({"memory_items": memory.list_memory_items(_require_query(query, "version_id"))})
+                return
+            if path == "/api/memory-items" and method == "POST":
+                self._send_json(memory.create_memory_item(payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/skills" and method == "GET":
+                version_id = query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json({"skills": skills.list_skills(version_id)})
+                return
+            if path == "/api/skills" and method == "POST":
+                self._send_json(skills.register_skill(payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/skills/([^/]+)/enable", path)
+            if match and method == "POST":
+                version_id = payload.get("version_id") or query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(skills.set_status(version_id, match.group(1), "enabled"))
+                return
+
+            match = re.fullmatch(r"/api/skills/([^/]+)/disable", path)
+            if match and method == "POST":
+                version_id = payload.get("version_id") or query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(skills.set_status(version_id, match.group(1), "disabled"))
+                return
+
+            if path == "/api/skill-calls" and method == "GET":
+                version_id = query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(
+                    {
+                        "skill_call_logs": skills.list_call_logs(
+                            version_id,
+                            query.get("skill_key"),
+                            int(query.get("limit", "50")),
+                        )
+                    }
+                )
+                return
+
+            if path == "/api/settings/models" and method == "GET":
+                self._send_json(model_providers.list_providers())
+                return
+            if path == "/api/settings/models" and method == "POST":
+                self._send_json(model_providers.save_provider(payload), status=HTTPStatus.CREATED)
+                return
+            if path == "/api/settings/models/activate" and method == "POST":
+                self._send_json(model_providers.activate_provider(payload.get("provider_id", "")))
+                return
+            if path == "/api/settings/models/test" and method == "POST":
+                self._send_json(model_providers.test_provider(payload.get("provider_id", "")))
+                return
+            if path == "/api/settings/models/clear" and method == "POST":
+                self._send_json(model_providers.clear_provider(payload.get("provider_id", "")))
+                return
+
+            if path == "/api/persona/generate" and method == "POST":
+                self._send_json(persona_ai.generate(payload))
+                return
+            if path == "/api/persona/consolidate" and method == "POST":
+                self._send_json(persona_ai.consolidate(payload))
+                return
+            match = re.fullmatch(r"/api/persona/distillation-runs/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(persona_ai.get_distillation_run(match.group(1)))
+                return
+            match = re.fullmatch(r"/api/persona/distillation-runs/([^/]+)/confirm", path)
+            if match and method == "POST":
+                self._send_json(persona_ai.confirm_distillation_run(match.group(1)))
+                return
+            match = re.fullmatch(r"/api/persona/distillation-runs/([^/]+)/retry", path)
+            if match and method == "POST":
+                self._send_json(persona_ai.retry_distillation_run(match.group(1)))
+                return
+            if path == "/api/persona/save" and method == "POST":
+                self._send_json(persona_ai.save(payload), status=HTTPStatus.CREATED)
+                return
+            if path == "/api/persona/current" and method == "GET":
+                self._send_json(persona_ai.current())
+                return
+            if path == "/api/persona/insights" and method == "GET":
+                self._send_json(persona_ai.insights())
+                return
+
+            if path == "/api/agent/chat" and method == "POST":
+                self._send_json(AgentService(context.settings.database_url, context.model_client, context.settings).chat(payload))
+                return
+
+            if path == "/api/conversations" and method == "GET":
+                self._send_json({"conversations": conversations.list_conversations(query.get("version_id"))})
+                return
+
+            match = re.fullmatch(r"/api/conversations/([^/]+)/trace", path)
+            if match and method == "GET":
+                self._send_json(conversations.trace(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/conversations/([^/]+)", path)
+            if match and method == "DELETE":
+                self._send_json(conversations.delete_conversation(match.group(1)))
+                return
+
+            if path == "/api/observations" and method == "POST":
+                self._send_json(observations.create_observation(payload), status=HTTPStatus.CREATED)
+                return
+
+            raise ServiceError(404, "route_not_found", f"No route for {method} {path}")
+
+        def _handle_static(self, path: str) -> None:
+            frontend = project_root() / "frontend"
+            static_root = frontend / "dist" if (frontend / "dist" / "index.html").exists() else frontend
+            if path in {"", "/"}:
+                file_path = static_root / "index.html"
+            else:
+                file_path = static_root / path.lstrip("/")
+            try:
+                resolved = file_path.resolve()
+                resolved.relative_to(static_root.resolve())
+            except ValueError as exc:
+                raise ServiceError(403, "static_forbidden", "Invalid static path") from exc
+            if not resolved.exists() or not resolved.is_file():
+                file_path = static_root / "index.html"
+                resolved = file_path.resolve()
+            content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+            data = resolved.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length == 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8")
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ServiceError(400, "invalid_json", "Request body must be JSON") from exc
+            if not isinstance(payload, dict):
+                raise ServiceError(400, "invalid_json", "Request JSON must be an object")
+            return payload
+
+        def _send_json(self, payload: dict, status: int | HTTPStatus = HTTPStatus.OK) -> None:
+            data = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            self.send_response(int(status))
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return Handler
+
+
+def _require_query(query: dict[str, str], key: str) -> str:
+    value = query.get(key)
+    if not value:
+        raise ServiceError(400, "missing_query", f"Missing query parameter: {key}")
+    return value
+
+
+def run(settings: Settings) -> None:
+    initialize_database(settings.database_url)
+    context = AppContext(settings)
+    handler = create_handler(context)
+    server = ThreadingHTTPServer((settings.host, settings.port), handler)
+    print(f"AI Dream Agent V1.0 running at http://{settings.host}:{settings.port}")
+    server.serve_forever()
