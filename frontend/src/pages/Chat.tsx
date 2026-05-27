@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppContext } from '../store/AppContext';
 import { Check, ChevronDown, Send } from 'lucide-react';
-import { ChatMessage, CurrentPersona } from '../types';
+import { AgentChatResponse, ChatMessage, CurrentPersona } from '../types';
 import { api, postJson } from '../lib/api';
 
 const identityOptions = [
@@ -115,7 +115,7 @@ export const Chat: React.FC = () => {
     setErrorMessage('');
 
     try {
-      const result = await postJson<{ conversation_id?: string; reply?: string; response?: string }>('/api/agent/chat', {
+      const result = await postJson<AgentChatResponse>('/api/agent/chat', {
         message: userMsg.content,
         conversation_id: currentConversationId || undefined,
         sync_context: contextSyncEnabled,

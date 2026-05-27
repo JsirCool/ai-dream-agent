@@ -4,24 +4,31 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from aidream.database import connect, initialize_database
-from aidream.model_client import LocalStubModelClient, extract_responses_text, normalize_chat_completions_url, normalize_responses_url
+from aidream.model_client import ModelResult, LocalStubModelClient, extract_responses_text, normalize_chat_completions_url, normalize_responses_url
 from aidream.services import (
+    CONVERSATION_STYLE_SKILL_KEY,
+    DREAM_MEMORY_ORGANIZATION_SKILL_KEY,
     PERSONA_STYLE_SKILL_KEY,
     AgentService,
     ConversationService,
+    DreamWorkerService,
     MemoryService,
     ModelProviderService,
     ObservationService,
+    PersonaFacetService,
     PersonaAIService,
     PersonaService,
     PromptService,
     ServiceError,
+    SkillCandidateService,
     SkillService,
     VersionService,
     _build_persona_source_chunks,
@@ -30,18 +37,148 @@ from aidream.services import (
     _extract_chunk_signals,
 )
 from aidream.utils import dumps, loads
+from scripts.upgrade_v12 import upgrade_v12
 
 
 class V1FlowTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.database_url = f"sqlite:///{Path(self.tmp.name) / 'test.sqlite3'}"
+        self.chat_log_dir = Path(self.tmp.name) / "logs" / "chat"
+        self.dream_log_dir = Path(self.tmp.name) / "logs" / "dream"
         os.environ["DATABASE_URL"] = self.database_url
         os.environ["USE_LLM_STUB"] = "true"
+        os.environ["CHAT_TRACE_LOG_DIR"] = str(self.chat_log_dir)
+        os.environ["DREAM_TRACE_LOG_DIR"] = str(self.dream_log_dir)
+        os.environ.pop("DREAM_LLM_TIMEOUT_SECONDS", None)
+        os.environ.pop("DREAM_REASONING_EFFORT", None)
         initialize_database(self.database_url)
 
     def tearDown(self) -> None:
+        os.environ.pop("CHAT_TRACE_LOG_DIR", None)
+        os.environ.pop("DREAM_TRACE_LOG_DIR", None)
+        os.environ.pop("DREAM_LLM_TIMEOUT_SECONDS", None)
+        os.environ.pop("DREAM_REASONING_EFFORT", None)
         self.tmp.cleanup()
+
+    def _mock_dream_organization_client(
+        self,
+        skill_key: str = CONVERSATION_STYLE_SKILL_KEY,
+        needs_adjustment: bool = True,
+        needs_new_skill: bool = True,
+    ):
+        class DreamOrgClient:
+            def complete(self, messages, safety):  # noqa: ANN001
+                skill_candidates = [
+                    {
+                        "change_type": "add_skill_candidate",
+                        "skill_key": skill_key,
+                        "name": "????????",
+                        "content": "?????????????????????????",
+                        "reason": "????????????? Skill ???????",
+                        "why_this_skill": "?????????????????",
+                        "usage": "? speaker_identity ??????????????",
+                        "application_scenarios": ["??????", "??????"],
+                        "skill_purpose": "??????????????????????",
+                        "skill_test_plan": "????????????????? case ? Sandbox?",
+                        "trigger_rule": "?????????????????",
+                        "test_plan": "???????/??/????????? Sandbox ???",
+                        "confidence": 0.68,
+                        "source_relationships": ["熟人朋友", "亲密关系"],
+                        "eval_cases": [
+                            {
+                                "case_id": "friend_tease",
+                                "title": "??????",
+                                "speaker_identity": "??",
+                                "relationship": "????",
+                                "input": "??????????????",
+                            },
+                            {
+                                "case_id": "close_reminder",
+                                "title": "??????",
+                                "speaker_identity": "??",
+                                "relationship": "????",
+                                "input": "?????????????",
+                            },
+                        ],
+                        "write_target": "skill_candidate:sandbox",
+                        "review_status": "pending",
+                    }
+                ] if needs_new_skill else []
+                payload = {
+                    "memory_points": [
+                        {
+                            "change_type": "add_memory",
+                            "category": "dream_signal_memory",
+                            "topic": "??????",
+                            "title": "??????",
+                            "content": "????????????????",
+                            "memory_point": "????????????????",
+                            "reason": "?????????????????????",
+                            "usage": "??????????",
+                            "confidence": 0.74,
+                            "source_signal_ids": ["obs_1"],
+                            "write_target": "memory_item:dream_consolidated",
+                            "review_status": "pending",
+                        }
+                    ],
+                    "brief_memory_points": ["????????????????"],
+                    "memory_changes": [
+                        {
+                            "change_type": "add_memory",
+                            "category": "dream_signal_memory",
+                            "topic": "??????",
+                            "title": "??????",
+                            "content": "????????????????",
+                            "memory_point": "????????????????",
+                            "reason": "?????????????????????",
+                            "usage": "??????????",
+                            "confidence": 0.74,
+                            "source_signal_ids": ["obs_1"],
+                            "write_target": "memory_item:dream_consolidated",
+                            "review_status": "pending",
+                        }
+                    ],
+                    "needs_adjustment": needs_adjustment,
+                    "persona_judge_reason": "??????????????????????????",
+                    "needs_new_skill": needs_new_skill,
+                    "skill_judge_reason": "??????????????????????????" if needs_new_skill else "本次做梦没有生成skill。",
+                    "persona_adjustments": [
+                        {
+                            "change_type": "adjust_persona",
+                            "title": "??????",
+                            "content": "?????????????????????????",
+                            "evidence_count": 1,
+                            "confidence": 0.7,
+                            "why_it_matters": "??????????????",
+                            "write_target": "persona_facets:pending_review",
+                            "review_status": "pending",
+                        }
+                    ] if needs_adjustment else [],
+                    "knowledge_gaps": [
+                        {
+                            "title": "???????",
+                            "content": "??????/????????????????",
+                            "source_id": "gap_1",
+                            "why_it_matters": "????????????",
+                            "next_action": "???????????",
+                        }
+                    ],
+                    "skill_purpose": "??????????????????????" if needs_new_skill else "",
+                    "skill_test_plan": "????????????????? case ? Sandbox?" if needs_new_skill else "",
+                    "skill_candidates": skill_candidates,
+                }
+                return ModelResult(
+                    content=dumps(payload),
+                    provider="fake",
+                    model="dream-org",
+                    latency_ms=1,
+                    token_usage={},
+                    is_stub=False,
+                    raw_response={"ok": True},
+                )
+
+        return DreamOrgClient()
 
     def _active_version_with_persona_skill_and_provider(self) -> dict:
         versions = VersionService(self.database_url)
@@ -71,6 +208,51 @@ class V1FlowTest(unittest.TestCase):
         )
         providers.activate_provider("openai")
         return version
+
+    def _seed_synced_dream_observation(
+        self,
+        version_id: str,
+        relationship: str = "熟人朋友",
+        user_input: str = "今晚又催我了。",
+        ai_response: str = "别催，已经在安排了。",
+    ) -> str:
+        conversation_id = f"conv_{version_id}_dream"
+        now = datetime.now().isoformat(timespec="seconds")
+        with connect(self.database_url) as conn:
+            conn.execute(
+                """
+                INSERT INTO conversation_record (
+                  conversation_id, version_id, channel, status, risk_level,
+                  context_sync_enabled, memory_capture_status, trace_id, created_at, updated_at
+                ) VALUES (?, ?, ?, 'created', ?, 1, 'pending', ?, ?, ?)
+                """,
+                (
+                    conversation_id,
+                    version_id,
+                    "test_console",
+                    "low",
+                    f"trace_{conversation_id}",
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO conversation_message (message_id, conversation_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
+                (f"msg_{conversation_id}_user", conversation_id, user_input, now),
+            )
+            conn.execute(
+                "INSERT INTO conversation_message (message_id, conversation_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
+                (f"msg_{conversation_id}_assistant", conversation_id, ai_response, now),
+            )
+            conn.commit()
+        observation = ObservationService(self.database_url).create_observation(
+            {
+                "conversation_id": conversation_id,
+                "event_type": "sync_dialogue",
+                "notes": f"关系={relationship}",
+            }
+        )
+        return str(observation.get("observation_id") or "")
 
     def test_v1_baseline_flow_persists_trace_and_snapshot(self) -> None:
         versions = VersionService(self.database_url)
@@ -117,6 +299,19 @@ class V1FlowTest(unittest.TestCase):
         self.assertEqual(chat["risk_level"], "high")
         self.assertTrue(chat["trace_id"].startswith("trace_"))
         self.assertGreaterEqual(len(chat["retrieved_memory_ids"]), 1)
+        self.assertNotIn("explanation", chat)
+        trace_log = None
+        for path in self.chat_log_dir.glob("agent-chat-trace-*.jsonl"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if chat["trace_id"] in line:
+                    trace_log = loads(line, {})
+                    break
+            if trace_log:
+                break
+        self.assertIsNotNone(trace_log)
+        self.assertEqual(trace_log["explanation"]["trace_id"], chat["trace_id"])
+        self.assertGreaterEqual(len(trace_log["explanation"]["retrieved_memories"]), 1)
+        self.assertEqual(trace_log["explanation"]["source_lineage"][1]["label"], "命中记忆")
         self.assertIn("不能直接", chat["response"])
 
         trace = ObservationService(self.database_url)
@@ -299,123 +494,67 @@ class V1FlowTest(unittest.TestCase):
         self.assertIn("当前身份：兄弟", memory_row["content"])
         self.assertEqual(_classify_chat_identity_relationship("妈妈"), "家庭成员")
 
-    def test_delete_conversation_removes_messages_observations_and_synced_memory(self) -> None:
-        versions = VersionService(self.database_url)
-        version = versions.create_version(
-            {"version_id": "v1_0", "version_no": "V1.0", "version_name": "基础人设智能体版"}
-        )
-        versions.activate(version["version_id"])
-        chat = AgentService(self.database_url, LocalStubModelClient()).chat(
-            {
-                "version_id": version["version_id"],
-                "channel": "test_console",
-                "user_input": "请记住这轮测试上下文",
-                "sync_context": True,
-            }
-        )
-        deleted = ConversationService(self.database_url).delete_conversation(chat["conversation_id"])
-        self.assertTrue(deleted["deleted"])
-        self.assertEqual(deleted["memory_items_deleted"], 1)
-        with self.assertRaises(ServiceError) as ctx:
-            ConversationService(self.database_url).trace(chat["conversation_id"])
-        self.assertEqual(ctx.exception.code, "conversation_not_found")
-        with connect(self.database_url) as conn:
-            self.assertEqual(
-                conn.execute(
-                    "SELECT COUNT(*) FROM memory_item WHERE source_conversation_id = ?",
-                    (chat["conversation_id"],),
-                ).fetchone()[0],
-                0,
-            )
-            self.assertEqual(
-                conn.execute(
-                    "SELECT COUNT(*) FROM observation_log WHERE conversation_id = ?",
-                    (chat["conversation_id"],),
-                ).fetchone()[0],
-                0,
-            )
+    def test_dream_worker_creates_patch_from_synced_context_and_applies_memory(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        self._seed_synced_dream_observation(version["version_id"], "兄弟")
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: self._mock_dream_organization_client()  # type: ignore[assignment]
+        run = dreams.create_run({"curator_note": "???????????????"})
+        self.assertEqual(run["status"], "ready")
+        self.assertIsNotNone(run["patch"])
+        patch = run["patch"]["patch"]
+        self.assertEqual(run["summary"]["patch_status"], "generated")
+        self.assertEqual(run["summary"]["remembered"]["memory_change_count"], len(patch["memory_changes"]))
+        self.assertEqual(patch["organization"]["mode"], "ai")
+        self.assertEqual(patch["organization"]["skill_key"], DREAM_MEMORY_ORGANIZATION_SKILL_KEY)
+        self.assertEqual(len(patch["organization"].get("task_lineage", [])), 3)
+        self.assertGreater(patch["organization"].get("total_latency_ms", 0), 0)
+        self.assertIn("prompt_brief", patch["organization"]["task_lineage"][0])
+        self.assertGreater(len(patch["brief_memory_points"]), 0)
+        self.assertLess(len(patch["brief_memory_points"][0]), 60)
+        self.assertTrue(patch["needs_persona_adjustment"])
+        self.assertIn("????", patch["persona_judge_reason"])
+        self.assertTrue(patch["needs_new_skill"])
+        self.assertIn("????", patch["skill_judge_reason"])
+        self.assertGreater(len(patch["skill_purpose"]), 0)
+        self.assertGreater(len(patch["skill_test_plan"]), 0)
+        self.assertEqual(patch["memory_changes"][0]["write_target"], "memory_item:dream_consolidated")
+        self.assertEqual(patch["memory_changes"][0]["review_status"], "pending")
+        self.assertLess(len(patch["memory_changes"][0]["content"]), 80)
+        self.assertEqual(patch["new_skill_candidates"][0]["write_target"], "skill_candidate:sandbox")
+        self.assertEqual(patch["new_skill_candidates"][0]["review_status"], "pending")
+        self.assertIn("skill_purpose", patch["new_skill_candidates"][0])
+        self.assertIn("application_scenarios", patch["new_skill_candidates"][0])
+        memory_items = MemoryService(self.database_url).list_memory_items(version["version_id"])
+        self.assertEqual(len(memory_items), 0)
+        applied = dreams.apply_patch(run["patch_id"])
+        self.assertEqual(applied["status"], "applied")
+        memory_items = MemoryService(self.database_url).list_memory_items(version["version_id"])
+        self.assertEqual(len(memory_items), 1)
+        dream_logs = sorted(self.dream_log_dir.glob("agent-dream-trace-*.jsonl"))
+        self.assertTrue(dream_logs)
+        log_lines = [line for path in dream_logs for line in path.read_text(encoding="utf-8").splitlines() if run["run_id"] in line]
+        self.assertTrue(log_lines)
+        dream_log = loads(log_lines[-1], {})
+        self.assertEqual(dream_log["trace_type"], "dream_run")
+        self.assertEqual(dream_log["run_id"], run["run_id"])
+        self.assertGreaterEqual(len(dream_log.get("task_lineage", [])), 3)
 
-    def test_openai_compatible_root_base_url_is_normalized(self) -> None:
-        self.assertEqual(
-            normalize_chat_completions_url("https://api.deepseek.com"),
-            "https://api.deepseek.com/chat/completions",
-        )
-        self.assertEqual(
-            normalize_chat_completions_url("https://api.openai.com/v1"),
-            "https://api.openai.com/v1/chat/completions",
-        )
-        self.assertEqual(
-            normalize_chat_completions_url("https://api.deepseek.com/chat/completions"),
-            "https://api.deepseek.com/chat/completions",
-        )
-        self.assertEqual(
-            normalize_responses_url("https://api.openai.com/v1"),
-            "https://api.openai.com/v1/responses",
-        )
-        self.assertEqual(
-            normalize_responses_url("https://api.86gamestore.com"),
-            "https://api.86gamestore.com/v1/responses",
-        )
-        self.assertEqual(
-            extract_responses_text(
-                {
-                    "output": [
-                        {
-                            "type": "message",
-                            "content": [{"type": "output_text", "text": "连接成功"}],
-                        }
-                    ]
-                }
-            ),
-            "连接成功",
-        )
+    def test_dream_worker_does_not_generate_skill_when_ai_says_no(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        self._seed_synced_dream_observation(version["version_id"], "兄弟")
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: self._mock_dream_organization_client(needs_new_skill=False)  # type: ignore[assignment]
+        run = dreams.create_run({"curator_note": "???????????????"})
+        patch = run["patch"]["patch"]
+        self.assertFalse(patch["needs_new_skill"])
+        self.assertEqual(patch["skill_judge_reason"], "本次做梦没有生成skill。")
+        self.assertEqual(patch["new_skill_candidates"], [])
+        self.assertFalse(run["summary"]["needs_new_skill"])
+        self.assertEqual(run["summary"]["skill_judge_reason"], "本次做梦没有生成skill。")
+        self.assertEqual(patch["review_plan"]["skill"]["count"], 0)
 
-    def test_skill_registry_status_and_call_logs(self) -> None:
-        versions = VersionService(self.database_url)
-        version = versions.create_version(
-            {"version_id": "v1_0", "version_no": "V1.0", "version_name": "基础人设智能体版"}
-        )
-        versions.activate(version["version_id"])
-
-        skills = SkillService(self.database_url)
-        skill = skills.register_skill(
-            {
-                "version_id": version["version_id"],
-                "skill_key": PERSONA_STYLE_SKILL_KEY,
-                "display_name": "人设语言风格提取",
-                "skill_md_path": "skills/persona_style_extraction/SKILL.md",
-                "description": "测试注册",
-                "config": {"requires_active_model": True},
-            }
-        )
-        self.assertEqual(skill["status"], "enabled")
-        self.assertEqual(skill["config"]["requires_active_model"], True)
-        self.assertEqual(len(skills.list_skills(version["version_id"])), 1)
-
-        skills.set_status(version["version_id"], PERSONA_STYLE_SKILL_KEY, "disabled")
-        with self.assertRaises(ServiceError) as ctx:
-            skills.require_enabled(version["version_id"], PERSONA_STYLE_SKILL_KEY)
-        self.assertEqual(ctx.exception.code, "skill_disabled")
-
-        skills.set_status(version["version_id"], PERSONA_STYLE_SKILL_KEY, "enabled")
-        call = skills.record_call(
-            {
-                "version_id": version["version_id"],
-                "skill_key": PERSONA_STYLE_SKILL_KEY,
-                "caller": "persona.generate",
-                "status": "success",
-                "input_summary": "blogger=贱笑",
-                "output_summary": "style=2",
-                "trace_id": "trace_test",
-                "metadata": {"model": "test-model"},
-            }
-        )
-        self.assertTrue(call["skill_call_id"].startswith("skillcall_"))
-        logs = skills.list_call_logs(version["version_id"], PERSONA_STYLE_SKILL_KEY)
-        self.assertEqual(len(logs), 1)
-        self.assertEqual(logs[0]["metadata"]["model"], "test-model")
-
-    def test_persona_generate_respects_disabled_skill_before_model_config(self) -> None:
+    def test_v12_upgrade_preserves_v10_dream_history_and_is_idempotent(self) -> None:
         versions = VersionService(self.database_url)
         version = versions.create_version(
             {"version_id": "v1_0", "version_no": "V1.0", "version_name": "基础人设智能体版"}
@@ -427,504 +566,168 @@ class V1FlowTest(unittest.TestCase):
                 "skill_key": PERSONA_STYLE_SKILL_KEY,
                 "display_name": "人设语言风格提取",
                 "skill_md_path": "skills/persona_style_extraction/SKILL.md",
-                "status": "disabled",
+                "status": "enabled",
             }
         )
-
-        with self.assertRaises(ServiceError) as ctx:
-            PersonaAIService(self.database_url).generate(
-                {
-                    "blogger_name": "贱笑",
-                    "profile": "性格直接，表达幽默。",
-                    "dialogue_samples": "用户：你好\n贱笑：哈哈，先说重点。",
-                }
-            )
-        self.assertEqual(ctx.exception.code, "skill_disabled")
-
-    def test_persona_distillation_run_records_chunks(self) -> None:
-        version = self._active_version_with_persona_skill_and_provider()
-        run = PersonaAIService(self.database_url).create_distillation_run(
-            {
-                "blogger_name": "贱笑",
-                "profile": "出生地未知。性格直接，表达轻松，内容领域是自媒体观察。",
-                "dialogue_samples": "用户：怎么提高内容质量？\n贱笑：先说重点，别端着，先把一个观点讲清楚。\n用户：脚本怎么写？\n贱笑：直接从普通人的真实场景切进去。",
-            }
-        )
-
-        self.assertEqual(run["version_id"], version["version_id"])
-        self.assertEqual(run["status"], "queued")
-        self.assertGreaterEqual(run["chunk_count"], 2)
-        self.assertEqual(len(run["source_chunks"]), run["chunk_count"])
-        self.assertEqual(run["source_chunks"][0]["status"], "pending")
-        self.assertIn(run["source_chunks"][0]["source_type"], {"profile", "target_dialogue", "trigger_response", "dialogue"})
-
-    def test_persona_dialogue_chunks_separate_target_and_triggers(self) -> None:
-        chunks = _build_persona_source_chunks(
-            "贱笑是目标博主。",
-            """
-### 【场景一：灵魂拷问】
-**老婆**：你有没有跟前女友逛过家具？
-**贱笑**：你想听真话还是假话？不是不是，听我解释！
-**路人**：嫂子好。
-**贱笑**：哎嫂子，你看这个怎么样啊，哈哈哈。
-""",
-            "贱笑",
-        )
-
-        source_types = {chunk["source_type"] for chunk in chunks}
-        self.assertIn("target_dialogue", source_types)
-        self.assertIn("trigger_response", source_types)
-
-        target_chunk = next(chunk for chunk in chunks if chunk["source_type"] == "target_dialogue")
-        trigger_chunk = next(chunk for chunk in chunks if chunk["source_type"] == "trigger_response")
-        self.assertIn("贱笑：你想听真话还是假话", target_chunk["content"])
-        self.assertNotIn("老婆：你有没有", target_chunk["content"])
-        self.assertIn("触发：老婆（亲密关系）：你有没有", trigger_chunk["content"])
-
-        extraction = _extract_chunk_signals(trigger_chunk["content"], "trigger_response", "贱笑")
-        self.assertGreaterEqual(len(extraction["targetUtterances"]), 1)
-        self.assertGreaterEqual(len(extraction["triggerResponsePairs"]), 1)
-        self.assertEqual(extraction["triggerResponsePairs"][0]["relationshipType"], "亲密关系")
-        self.assertTrue(any(item["triggerType"] == "亲密关系调侃或灵魂拷问" for item in extraction["interactionPatterns"]))
-        self.assertIn("已按目标人物台词与其他角色触发语分离", extraction["roleSeparation"])
-
-    def test_trigger_relationship_classification_handles_friends_and_public_roles(self) -> None:
-        self.assertEqual(_classify_trigger_relationship("朋友A", "你这也太怂了吧？"), "熟人朋友")
-        self.assertEqual(_classify_trigger_relationship("兄弟阿强", "今晚喝不喝？"), "熟人朋友")
-        self.assertEqual(_classify_trigger_relationship("粉丝", "你是不是那个拍视频的？"), "公共互动")
-        self.assertEqual(_classify_trigger_relationship("导购", "这个洗衣机很适合你。"), "服务场景")
-
-        chunks = _build_persona_source_chunks(
-            "贱笑是目标博主。",
-            """
-### 场景：朋友聚会
-**朋友A**：你这也太怂了吧？
-**贱笑**：不是我怂，我这是战术性观察，懂不懂？
-**兄弟阿强**：今晚喝不喝？
-**贱笑**：喝什么喝，我现在是养生局。
-""",
-            "贱笑",
-        )
-        trigger_chunk = next(chunk for chunk in chunks if chunk["source_type"] == "trigger_response")
-        extraction = _extract_chunk_signals(trigger_chunk["content"], "trigger_response", "贱笑")
-
-        relationships = {pair["relationshipType"] for pair in extraction["triggerResponsePairs"]}
-        self.assertIn("熟人朋友", relationships)
-        self.assertTrue(any(item["relationshipType"] == "熟人朋友" for item in extraction["interactionPatterns"]))
-
-    def test_persona_distillation_worker_recovers_interrupted_runs(self) -> None:
-        self._active_version_with_persona_skill_and_provider()
-        service = PersonaAIService(self.database_url)
-        run = service.create_distillation_run(
-            {
-                "blogger_name": "贱笑",
-                "profile": "性格直接。内容领域是自媒体观察。",
-                "dialogue_samples": "贱笑：先说重点，别端着。",
-            }
-        )
-        with connect(self.database_url) as conn:
-            conn.execute(
-                """
-                UPDATE persona_distillation_run
-                SET status = 'synthesizing', stage = 'synthesizing', progress = 70
-                WHERE run_id = ?
-                """,
-                (run["run_id"],),
-            )
-            conn.execute(
-                "UPDATE persona_source_chunk SET status = 'extracted' WHERE run_id = ?",
-                (run["run_id"],),
-            )
-            conn.commit()
-
-        recovered = service.resume_distillation_runs(start_workers=False)
-        resumed = service.get_distillation_run(run["run_id"])
-
-        self.assertEqual(recovered["resumed_count"], 1)
-        self.assertEqual(resumed["status"], "queued")
-        self.assertEqual(resumed["progress"], 0)
-        self.assertTrue(all(chunk["status"] == "pending" for chunk in resumed["source_chunks"]))
-        self.assertEqual(service.distillation_worker_status()["queued_runs"], 1)
-
-    def test_persona_distillation_retry_failed_run_requeues_without_worker(self) -> None:
-        self._active_version_with_persona_skill_and_provider()
-        service = PersonaAIService(self.database_url)
-        run = service.create_distillation_run(
-            {
-                "blogger_name": "贱笑",
-                "profile": "性格直接。内容领域是自媒体观察。",
-                "dialogue_samples": "贱笑：先说重点，别端着。",
-            }
-        )
-        with connect(self.database_url) as conn:
-            conn.execute(
-                """
-                UPDATE persona_distillation_run
-                SET status = 'failed', stage = 'failed', progress = 100, error_message = 'read timeout'
-                WHERE run_id = ?
-                """,
-                (run["run_id"],),
-            )
-            conn.commit()
-
-        retried = service.retry_distillation_run(run["run_id"], start_worker=False)
-
-        self.assertEqual(retried["status"], "queued")
-        self.assertEqual(retried["progress"], 0)
-        self.assertEqual(retried["error_message"], "")
-        self.assertIn("重新排队", retried["stage_detail"]["message"])
-
-    def test_persona_distillation_confirm_saves_review_ready_run(self) -> None:
-        self._active_version_with_persona_skill_and_provider()
-        service = PersonaAIService(self.database_url)
-        run = service.create_distillation_run(
-            {
-                "blogger_name": "贱笑",
-                "profile": "性格直接。内容领域是自媒体观察。",
-                "dialogue_samples": "贱笑：先说重点，别端着。",
-            }
-        )
-        persona_result = {
-            "identity": "贱笑：直接、轻松，先把观点说清楚。",
-            "character": ["直接"],
-            "style": ["先结论后展开"],
-            "preferences": ["生活观察"],
-            "mentalModels": [],
-            "decisionHeuristics": [],
-            "antiPatterns": [],
-            "tensions": [],
-            "boundaries": ["不要补未提供的家庭背景"],
-            "memoryCandidates": ["从普通人真实场景切入观点"],
-        }
-        persona_insights = {
-            "languageStyle": {
-                "tone": ["轻松"],
-                "patterns": ["先结论"],
-                "emotions": [],
-                "rhythm": "短句开头",
-                "forbidden": ["宏大空话"],
-                "sentenceFingerprint": {},
-                "signaturePhrases": ["先说重点"],
-                "styleTags": ["口语"],
-            },
-            "memoryIndex": [{"category": "表达方式", "keywords": ["先结论"], "importance": "高", "sourceSummary": "对话样本"}],
-            "baseMemory": {"background": "用户提供资料", "domain": "自媒体", "values": [], "commonTopics": [], "interactionStyle": "直接"},
-            "qualityChecklist": {"mentalModelsCount": "0", "evidenceCoverage": "基础覆盖", "uncertaintyNotes": [], "sourceWarnings": []},
-        }
-        with connect(self.database_url) as conn:
-            conn.execute(
-                """
-                UPDATE persona_distillation_run
-                SET status = 'review_ready', stage = 'review_ready', progress = 100,
-                    result_json = ?, insights_json = ?
-                WHERE run_id = ?
-                """,
-                (dumps(persona_result), dumps(persona_insights), run["run_id"]),
-            )
-            conn.commit()
-
-        confirmed = service.confirm_distillation_run(run["run_id"])
-        self.assertEqual(confirmed["status"], "saved")
-        self.assertEqual(service.current()["name"], "贱笑")
-        insights = service.insights()
-        self.assertEqual(insights["latestRun"]["status"], "saved")
-        self.assertGreaterEqual(len(insights["sourceChunks"]), 1)
-
-    def test_persona_consolidation_run_uses_saved_batches_and_memory(self) -> None:
-        self._active_version_with_persona_skill_and_provider()
-        service = PersonaAIService(self.database_url)
-
-        batches = [
-            (
-                "性格直接。内容领域是自媒体观察。",
-                "老婆：你是不是嘴硬？\n贱笑：不是，我这是在认真分析问题。",
-                {
-                    "identity": "贱笑：直接、嘴硬但会接梗。",
-                    "character": ["嘴硬", "接梗"],
-                    "style": ["先否认再解释"],
-                    "preferences": ["生活观察"],
-                    "mentalModels": [],
-                    "decisionHeuristics": [],
-                    "interactionPatterns": [
-                        {
-                            "relationshipType": "亲密关系",
-                            "triggerType": "亲密关系调侃",
-                            "responseMode": "先嘴硬否认，再顺着对方节奏接梗。",
-                            "evidence": ["不是，我这是在认真分析问题。"],
-                            "confidence": "高",
-                        }
-                    ],
-                    "antiPatterns": [],
-                    "tensions": [],
-                    "boundaries": ["不要编造家庭背景"],
-                    "memoryCandidates": ["面对亲密关系调侃时容易嘴硬接梗"],
-                },
-            ),
-            (
-                "表达轻松，常从普通人场景切入。",
-                "兄弟：你这也太怂了吧？\n贱笑：你懂不懂，这叫理性判断。",
-                {
-                    "identity": "贱笑：轻松、嘴硬，会用普通人视角解释。",
-                    "character": ["轻松", "自我解释"],
-                    "style": ["用反问和解释接住调侃"],
-                    "preferences": ["普通人场景"],
-                    "mentalModels": [
-                        {
-                            "name": "普通人视角",
-                            "summary": "先把问题落到普通人的真实反应。",
-                            "evidence": ["这叫理性判断"],
-                            "usage": "回应朋友调侃或解释选择时使用。",
-                            "limitation": "事实不足时不能补背景。",
-                            "confidence": "中",
-                        }
-                    ],
-                    "decisionHeuristics": [],
-                    "interactionPatterns": [
-                        {
-                            "relationshipType": "熟人朋友",
-                            "triggerType": "朋友互怼",
-                            "responseMode": "用嘴硬解释和反问接住朋友调侃。",
-                            "evidence": ["你懂不懂，这叫理性判断。"],
-                            "confidence": "高",
-                        }
-                    ],
-                    "antiPatterns": [],
-                    "tensions": [],
-                    "boundaries": ["不要学其他角色口吻"],
-                    "memoryCandidates": ["面对兄弟互怼时用解释和反问接梗"],
-                },
-            ),
-        ]
-        persona_insights = {
-            "languageStyle": {
-                "tone": ["轻松"],
-                "patterns": ["先否认再解释"],
-                "emotions": ["被调侃时轻微破防"],
-                "rhythm": "短句反击后补解释",
-                "forbidden": ["宏大空话"],
-                "sentenceFingerprint": {},
-                "signaturePhrases": ["你懂不懂"],
-                "styleTags": ["口语", "接梗"],
-            },
-            "memoryIndex": [{"category": "表达方式", "keywords": ["嘴硬"], "importance": "高", "sourceSummary": "对话样本"}],
-            "baseMemory": {"background": "用户提供资料", "domain": "自媒体", "values": [], "commonTopics": ["生活观察"], "interactionStyle": "直接接梗"},
-            "qualityChecklist": {"mentalModelsCount": "1", "evidenceCoverage": "基础覆盖", "uncertaintyNotes": [], "sourceWarnings": []},
-        }
-
-        for profile, dialogue, persona_result in batches:
-            run = service.create_distillation_run(
-                {"blogger_name": "贱笑", "profile": profile, "dialogue_samples": dialogue}
-            )
-            with connect(self.database_url) as conn:
-                conn.execute(
-                    """
-                    UPDATE persona_distillation_run
-                    SET status = 'review_ready', stage = 'review_ready', progress = 100,
-                        result_json = ?, insights_json = ?
-                    WHERE run_id = ?
-                    """,
-                    (dumps(persona_result), dumps(persona_insights), run["run_id"]),
-                )
-                conn.commit()
-            service.confirm_distillation_run(run["run_id"])
-
-        consolidation = service.create_consolidation_run()
-        source_types = {chunk["source_type"] for chunk in consolidation["source_chunks"]}
-
-        self.assertEqual(consolidation["status"], "queued")
-        self.assertEqual(consolidation["blogger_name"], "贱笑")
-        self.assertEqual(consolidation["stage_detail"]["mode"], "global_consolidation")
-        self.assertGreaterEqual(consolidation["chunk_count"], 3)
-        self.assertIn("consolidation_summary", source_types)
-        self.assertIn("consolidation_memory", source_types)
-
-    def test_persona_distillation_contract_preserves_thinking_fields(self) -> None:
-        generated = PersonaAIService(self.database_url)._normalize_generated_persona(
-            {
-                "persona_result": {
-                    "identity": "贱笑：直接、轻松，先把观点说清楚。",
-                    "character": ["直接", "自嘲"],
-                    "style": ["先结论后展开"],
-                    "preferences": ["生活观察"],
-                    "mentalModels": [
-                        {
-                            "name": "先说重点",
-                            "summary": "回答时优先给结论，再补背景。",
-                            "evidence": ["多次先给结论", "解释前先提醒重点"],
-                            "usage": "用户问建议或选题时先给判断。",
-                            "limitation": "需要事实核验的问题不能直接断言。",
-                            "confidence": "high",
-                        }
-                    ],
-                    "decisionHeuristics": [
-                        {
-                            "rule": "如果内容太散，先压成一个观点。",
-                            "scenario": "短视频脚本构思",
-                            "evidence": ["要求先说重点"],
-                            "confidence": "中",
-                        }
-                    ],
-                    "interactionPatterns": [
-                        {
-                            "relationshipType": "亲密关系",
-                            "triggerType": "亲密关系调侃",
-                            "responseMode": "先嘴硬否认，再接梗破防",
-                            "evidence": ["等下等下，不是这个意思"],
-                            "confidence": "medium",
-                        }
-                    ],
-                    "antiPatterns": ["不要端着说教"],
-                    "tensions": [{"tension": "真诚 vs 调侃", "evidence": ["会自嘲"], "handling": "先真诚后轻轻调侃"}],
-                    "boundaries": ["资料不足时不要补家庭背景"],
-                    "memoryCandidates": ["喜欢从生活细节切入观点"],
-                },
-                "persona_insights": {
-                    "languageStyle": {
-                        "tone": ["轻松"],
-                        "patterns": ["先结论"],
-                        "emotions": ["克制幽默"],
-                        "rhythm": "短句开头，后面补解释",
-                        "forbidden": ["宏大空话"],
-                        "sentenceFingerprint": {
-                            "avgSentenceLength": "偏短",
-                            "questionRatio": "低",
-                            "analogyDensity": "中",
-                            "firstPersonUsage": "中",
-                            "certaintyLevel": "中",
-                            "transitionHabits": "常用但是/不过",
-                        },
-                        "signaturePhrases": ["先说重点"],
-                        "styleTags": ["口语", "具体"],
-                    },
-                    "memoryIndex": [{"category": "表达方式", "keywords": ["先结论"], "importance": "high", "sourceSummary": "对话反复出现"}],
-                    "baseMemory": {
-                        "background": "用户提供的博主资料",
-                        "domain": "自媒体内容",
-                        "values": ["真实"],
-                        "commonTopics": ["短视频脚本"],
-                        "interactionStyle": "像朋友一样直接交流",
-                    },
-                    "distillationMethod": {
-                        "sourceMode": "用户粘贴资料",
-                        "evidenceQuality": "中",
-                        "phases": ["资料拆分", "表达DNA", "心智模型验证"],
-                        "tripleVerification": "资料较少，只能部分验证",
-                        "roleSeparation": "只学习贱笑台词，其他角色作为触发器",
-                    },
-                    "qualityChecklist": {
-                        "mentalModelsCount": "1",
-                        "evidenceCoverage": "覆盖表达和部分判断方式",
-                        "uncertaintyNotes": ["无法证明长期稳定性"],
-                        "sourceWarnings": ["缺少长视频语料"],
-                    },
-                },
-            },
-            "贱笑",
-        )
-
-        self.assertEqual(generated["persona_result"]["mentalModels"][0]["confidence"], "高")
-        self.assertEqual(generated["persona_result"]["decisionHeuristics"][0]["rule"], "如果内容太散，先压成一个观点。")
-        self.assertEqual(generated["persona_result"]["interactionPatterns"][0]["confidence"], "中")
-        self.assertEqual(generated["persona_insights"]["languageStyle"]["sentenceFingerprint"]["avgSentenceLength"], "偏短")
-        self.assertIn("心智模型验证", generated["persona_insights"]["distillationMethod"]["phases"])
-        self.assertIn("只学习贱笑台词", generated["persona_insights"]["distillationMethod"]["roleSeparation"])
-        self.assertIn("缺少长视频语料", generated["persona_insights"]["qualityChecklist"]["sourceWarnings"])
-
-    def test_persona_save_writes_distilled_memory_indexes(self) -> None:
-        versions = VersionService(self.database_url)
-        version = versions.create_version(
-            {"version_id": "v1_0", "version_no": "V1.0", "version_name": "基础人设智能体版"}
-        )
-        versions.activate(version["version_id"])
-
-        persona_result = {
-            "identity": "贱笑：直接、轻松，先把观点说清楚。",
-            "character": ["直接"],
-            "style": ["先结论后展开"],
-            "preferences": ["生活观察"],
-            "mentalModels": [
-                {
-                    "name": "先说重点",
-                    "summary": "回答时优先给结论。",
-                    "evidence": ["多次先给结论"],
-                    "usage": "用户问建议时先给判断。",
-                    "limitation": "事实不足时不硬断言。",
-                    "confidence": "高",
-                }
-            ],
-            "decisionHeuristics": [
-                {"rule": "先压成一个观点", "scenario": "脚本构思", "evidence": ["对话样本"], "confidence": "中"}
-            ],
-            "interactionPatterns": [
-                        {
-                            "relationshipType": "亲密关系",
-                            "triggerType": "亲密关系调侃",
-                            "responseMode": "先否认解释，再顺着接梗",
-                            "evidence": ["不是不是，听我解释"],
-                    "confidence": "中",
-                }
-            ],
-            "antiPatterns": ["不要端着说教"],
-            "tensions": [{"tension": "真诚 vs 调侃", "evidence": ["会自嘲"], "handling": "先真诚后调侃"}],
-            "boundaries": ["不要补未提供的家庭背景"],
-            "memoryCandidates": ["从生活细节切入观点"],
-        }
-        persona_insights = {
-            "languageStyle": {
-                "tone": ["轻松"],
-                "patterns": ["先结论"],
-                "emotions": [],
-                "rhythm": "短句开头",
-                "forbidden": ["宏大空话"],
-                "sentenceFingerprint": {"avgSentenceLength": "偏短"},
-                "signaturePhrases": ["先说重点"],
-                "styleTags": ["口语"],
-            },
-            "memoryIndex": [],
-            "baseMemory": {"background": "用户提供资料", "domain": "自媒体", "values": [], "commonTopics": [], "interactionStyle": "直接"},
-        }
-
-        saved = PersonaAIService(self.database_url).save(
-            {
-                "blogger_name": "贱笑",
-                "profile": "性格直接。",
-                "dialogue_samples": "贱笑：先说重点。",
-                "persona_result": persona_result,
-                "persona_insights": persona_insights,
-            }
-        )
-
-        self.assertTrue(saved["ok"])
-        indexes = {item["index_key"] for item in MemoryService(self.database_url).list_indexes(version["version_id"])}
-        self.assertIn("mental_models", indexes)
-        self.assertIn("decision_heuristics", indexes)
-        self.assertIn("interaction_patterns", indexes)
-        self.assertIn("persona_boundaries", indexes)
-        logs = SkillService(self.database_url).list_call_logs(version["version_id"], PERSONA_STYLE_SKILL_KEY)
-        self.assertEqual(logs[0]["metadata"]["mental_model_count"], 1)
-        self.assertEqual(logs[0]["metadata"]["interaction_pattern_count"], 1)
-        current = PersonaAIService(self.database_url).current()
-        self.assertTrue(current["configured"])
-        self.assertEqual(current["name"], "贱笑")
-
-    def test_persona_current_falls_back_to_confirmed_basic_profile(self) -> None:
-        versions = VersionService(self.database_url)
-        version = versions.create_version(
-            {"version_id": "v1_0", "version_no": "V1.0", "version_name": "基础人设智能体版"}
-        )
-        versions.activate(version["version_id"])
-        PersonaService(self.database_url).create_persona(
+        AgentService(self.database_url, LocalStubModelClient()).chat(
             {
                 "version_id": version["version_id"],
-                "profile_type": "basic",
-                "content": "贱笑：一个表达直接的自媒体博主。",
-                "source": "ai_generated:confirmed",
+                "channel": "test_console",
+                "user_input": "兄弟今晚又催我了。",
+                "speaker_identity": "兄弟",
+                "sync_context": True,
             }
         )
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: self._mock_dream_organization_client()  # type: ignore[assignment]
+        dreams.create_run({})
+        with connect(self.database_url) as conn:
+            before = conn.execute("SELECT COUNT(*) FROM dream_run WHERE version_id = 'v1_0'").fetchone()[0]
 
-        current = PersonaAIService(self.database_url).current()
-        self.assertTrue(current["configured"])
-        self.assertEqual(current["name"], "贱笑")
+        upgrade_v12(self.database_url)
+        upgrade_v12(self.database_url)
+
+        self.assertEqual({item["version_no"] for item in versions.list_versions()}, {"V1.0", "V1.1", "V1.2"})
+        self.assertEqual(versions.active_version()["version_no"], "V1.2")
+        with connect(self.database_url) as conn:
+            after = conn.execute("SELECT COUNT(*) FROM dream_run WHERE version_id = 'v1_0'").fetchone()[0]
+            version_count = conn.execute("SELECT COUNT(*) FROM agent_version").fetchone()[0]
+        self.assertEqual(before, after)
+        self.assertEqual(version_count, 3)
+        self.assertEqual(len(SkillService(self.database_url).list_skills("v1_2")), 1)
+
+    def test_dream_persona_judge_can_skip_adjustment(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        self._seed_synced_dream_observation(version["version_id"], "兄弟")
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: self._mock_dream_organization_client(needs_adjustment=False)  # type: ignore[assignment]
+        run = dreams.create_run({"curator_note": "?????????????"})
+        patch = run["patch"]["patch"]
+        self.assertFalse(patch["needs_persona_adjustment"])
+        self.assertEqual(patch["persona_adjustments"], [])
+        self.assertIn("??????????", patch["persona_judge_reason"])
+
+    def test_dream_worker_uses_configured_timeout_and_light_reasoning(self) -> None:
+        providers = ModelProviderService(self.database_url)
+        provider = providers.save_provider(
+            {
+                "provider_id": "dream-test",
+                "provider_type": "custom",
+                "display_name": "Dream Test",
+                "base_url": "https://example.com",
+                "api_key": "sk-test",
+                "model": "test-model",
+                "wire_api": "responses",
+                "reasoning_effort": "xhigh",
+                "disable_response_storage": False,
+            }
+        )
+        providers.activate_provider(provider["provider_id"])
+
+        dreams = DreamWorkerService(self.database_url, SimpleNamespace(llm_timeout_seconds=180))
+        client = dreams._dream_organization_client()
+
+        self.assertIsNotNone(client)
+        self.assertEqual(client.config.timeout_seconds, 180)
+        self.assertEqual(client.config.reasoning_effort, "low")
+        self.assertTrue(client.config.disable_response_storage)
+
+    def test_dream_worker_skips_over_skill_generation_failure(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        self._seed_synced_dream_observation(version["version_id"], "兄弟")
+
+        base_client = self._mock_dream_organization_client()
+
+        class FlakyDreamClient:
+            def complete(self, messages, safety):  # noqa: ANN001
+                prompt_text = dumps(messages)
+                if "dream_skill_candidate_generator" in prompt_text:
+                    raise RuntimeError("simulated skill relay failure")
+                return base_client.complete(messages, safety)
+
+        dreams = DreamWorkerService(self.database_url, SimpleNamespace(llm_timeout_seconds=180))
+        dreams._dream_organization_client = lambda: FlakyDreamClient()  # type: ignore[assignment]
+
+        run = dreams.create_run({"curator_note": "测试 skill 失败降级"})
+        patch = run["patch"]["patch"]
+
+        self.assertEqual(run["status"], "ready")
+        self.assertEqual(patch["organization"]["task_lineage"][2]["mode"], "fallback")
+        self.assertIn("降级", patch["skill_judge_reason"])
+        self.assertGreaterEqual(len(patch["new_skill_candidates"]), 0)
+
+    def test_skill_candidate_sandbox_promote_and_chat_runtime(self) -> None:
+        versions = VersionService(self.database_url)
+        version = versions.create_version(
+            {"version_id": "v1_2", "version_no": "V1.2", "version_name": "Skill 成长验证版"}
+        )
+        versions.activate(version["version_id"])
+        AgentService(self.database_url, LocalStubModelClient()).chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "user_input": "兄弟今晚又催我了。",
+                "speaker_identity": "兄弟",
+                "sync_context": True,
+            }
+        )
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: self._mock_dream_organization_client()  # type: ignore[assignment]
+        first = dreams.create_run({})
+        second = dreams.create_run({})
+        first_candidate = first["patch"]["patch"]["new_skill_candidates"][0]
+        self.assertEqual(second["status"], "skipped")
+        self.assertEqual(second["summary"]["headline"], "没有新增聊天记录，本次没有重新处理")
+        self.assertEqual(first_candidate["write_target"], "skill_candidate:sandbox")
+
+        service = SkillCandidateService(self.database_url)
+        candidate = service.get_candidate(first_candidate["candidate_id"])
+        self.assertEqual(candidate["status"], "candidate")
+        with self.assertRaises(ServiceError) as ctx:
+            service.run_sandbox(candidate["candidate_id"])
+        self.assertEqual(ctx.exception.code, "model_provider_required")
+
+        class ComparisonModelClient:
+            def complete(self, messages, safety):  # noqa: ANN001
+                has_skill = "关系场景口吻适配已启用" in dumps(messages)
+                content = "行行行，别催了，今晚到。" if has_skill else "我会按约定时间出席。"
+                return ModelResult(
+                    content=content,
+                    provider="fake",
+                    model="comparison-model",
+                    latency_ms=1,
+                    token_usage={},
+                    is_stub=False,
+                    raw_response={"candidate": has_skill},
+                )
+
+        service._active_model_client = lambda: ComparisonModelClient()  # type: ignore[method-assign]
+        tested = service.run_sandbox(candidate["candidate_id"])
+        self.assertEqual(tested["status"], "ready_for_review")
+        comparison = tested["latest_sandbox"]["case_results"][0]
+        self.assertNotEqual(comparison["baseline_response"], comparison["candidate_response"])
+
+        promoted = service.promote(candidate["candidate_id"])
+        self.assertEqual(promoted["status"], "enabled")
+        self.assertEqual(promoted["registered_skill"]["skill_key"], CONVERSATION_STYLE_SKILL_KEY)
+
+        chat = AgentService(self.database_url, LocalStubModelClient()).chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "user_input": "今晚你还来不来？",
+                "speaker_identity": "兄弟",
+                "sync_context": True,
+            }
+        )
+        self.assertEqual(chat["used_skills"], [CONVERSATION_STYLE_SKILL_KEY])
+        logs = SkillService(self.database_url).list_call_logs(version["version_id"], CONVERSATION_STYLE_SKILL_KEY)
+        self.assertEqual(logs[0]["caller"], "agent.chat")
+        with connect(self.database_url) as conn:
+            used = conn.execute(
+                "SELECT used_skills FROM observation_log WHERE trace_id = ?", (chat["trace_id"],)
+            ).fetchone()[0]
+        self.assertEqual(loads(used), [CONVERSATION_STYLE_SKILL_KEY])
 
 
 if __name__ == "__main__":

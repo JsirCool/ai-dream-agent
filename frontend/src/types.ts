@@ -39,6 +39,62 @@ export interface CurrentPersona {
   updated_at: string;
 }
 
+export interface SourceLineageItem {
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+export interface FlowExplanation {
+  summary: string;
+  state?: string;
+  mode?: string;
+  source_lineage?: SourceLineageItem[];
+  [key: string]: unknown;
+}
+
+export interface PersonaEvidenceRef {
+  chunkId: string;
+  chunkNo: number;
+  sourceType: string;
+  score: number;
+  qualityScore: number;
+  qualityLevel: string;
+  matchedEvidence: string[];
+  summary: string;
+}
+
+export interface PersonaEvidenceBinding {
+  section: string;
+  title: string;
+  summary: string;
+  evidenceRefs: PersonaEvidenceRef[];
+}
+
+export interface PersonaChunkQuality {
+  score: number;
+  level: string;
+  notes: string[];
+  warnings: string[];
+  evidenceCount: number;
+  targetUtteranceCount: number;
+  triggerPairCount: number;
+  charCount: number;
+}
+
+export interface PersonaSourceQuality {
+  averageScore: number;
+  highestScore: number;
+  lowestScore: number;
+  chunkCount: number;
+  highQualityCount: number;
+  mediumQualityCount: number;
+  lowQualityCount: number;
+  bindingCount: number;
+  warnings: string[];
+  bySourceType: Record<string, { count: number; averageScore: number }>;
+}
+
 export interface PersonaInsightsResult {
   identity: string;
   character: string[];
@@ -51,12 +107,14 @@ export interface PersonaInsightsResult {
     usage: string;
     limitation: string;
     confidence: string;
+    evidenceRefs?: PersonaEvidenceRef[];
   }[];
   decisionHeuristics?: {
     rule: string;
     scenario: string;
     evidence: string[];
     confidence: string;
+    evidenceRefs?: PersonaEvidenceRef[];
   }[];
   interactionPatterns?: {
     relationshipType?: string;
@@ -64,15 +122,18 @@ export interface PersonaInsightsResult {
     responseMode: string;
     evidence: string[];
     confidence: string;
+    evidenceRefs?: PersonaEvidenceRef[];
   }[];
   antiPatterns?: string[];
   tensions?: {
     tension: string;
     evidence: string[];
     handling: string;
+    evidenceRefs?: PersonaEvidenceRef[];
   }[];
   boundaries?: string[];
   memoryCandidates: string[];
+  evidenceBindings?: PersonaEvidenceBinding[];
 }
 
 export interface PersonaInsightsDetail {
@@ -119,9 +180,39 @@ export interface PersonaInsightsDetail {
     uncertaintyNotes: string[];
     sourceWarnings: string[];
   };
+  sourceQuality?: PersonaSourceQuality;
   latestRun?: PersonaDistillationRun | null;
   sourceChunks?: PersonaSourceChunk[];
   persona_result?: PersonaInsightsResult;
+  personaFacets?: PersonaFacet[];
+  facetSummary?: Record<string, number>;
+  explanation?: FlowExplanation;
+}
+
+export interface PersonaFacet {
+  facet_id: string;
+  version_id: string;
+  facet_key: string;
+  facet_group: string;
+  title: string;
+  content: string;
+  status: string;
+  source_kind: string;
+  source_ref: string;
+  source_run_id: string;
+  source_chunk_id: string;
+  source_message_id: string;
+  source_evaluation_id: string;
+  confidence: number;
+  support_count: number;
+  contradiction_count: number;
+  priority: number;
+  review_note: string;
+  evidence: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  approved_at?: string | null;
+  archived_at?: string | null;
 }
 
 export interface ChatMessage {
@@ -129,6 +220,68 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: number;
+}
+
+export interface ChatRetrievedMemory {
+  memory_id: string;
+  category: string;
+  topic: string;
+  content: string;
+  source_type: string;
+  trust_level: string;
+  score: number;
+}
+
+export interface ChatAppliedSkill {
+  skill_key: string;
+  display_name: string;
+  description: string;
+  instruction: string;
+}
+
+export interface ChatReplyExplanation extends FlowExplanation {
+  trace_id: string;
+  persona_context: string;
+  speaker: {
+    identity?: string;
+    relationship?: string;
+    instruction?: string;
+  };
+  retrieved_memories: ChatRetrievedMemory[];
+  applied_skills: ChatAppliedSkill[];
+  boundary: Record<string, unknown>;
+  persona_evaluation?: {
+    score?: number;
+    level?: string;
+    reasons?: string[];
+    warnings?: string[];
+    matchedStyleTerms?: string[];
+    [key: string]: unknown;
+  };
+}
+
+export interface AgentChatResponse {
+  conversation_id?: string;
+  message_id?: string;
+  reply?: string;
+  response?: string;
+  used_skills?: string[];
+  retrieved_memory_ids?: string[];
+  risk_level?: string;
+  trace_id?: string;
+  context_sync_enabled?: boolean;
+  memory_capture_status?: string;
+  captured_memory_id?: string;
+  speaker_identity?: string;
+  speaker_relationship?: string;
+  persona_evaluation?: ChatReplyExplanation['persona_evaluation'];
+  boundary_decision?: Record<string, unknown>;
+  explanation?: ChatReplyExplanation;
+  model?: {
+    provider: string;
+    name: string;
+    is_stub: boolean;
+  };
 }
 
 export interface ConversationRecord {
@@ -160,6 +313,26 @@ export interface ConversationTrace {
   observation_logs?: unknown[];
 }
 
+export interface PersonaReplyEvaluation {
+  evaluation_id: string;
+  version_id: string;
+  conversation_id: string;
+  message_id: string;
+  trace_id: string;
+  message_role: string;
+  reply_text: string;
+  rating: number;
+  comment: string;
+  suggestion: string;
+  issue_types: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationReviewDetail extends ConversationTrace {
+  evaluations: PersonaReplyEvaluation[];
+}
+
 export interface ConversationSummary extends ConversationRecord {
   title: string;
   preview: string;
@@ -187,6 +360,7 @@ export interface PersonaSourceChunk {
       responseMode: string;
       evidence: string[];
       confidence: string;
+      evidenceRefs?: PersonaEvidenceRef[];
     }[];
     targetName?: string;
     targetUtterances?: string[];
@@ -197,11 +371,23 @@ export interface PersonaSourceChunk {
       response: string;
     }[];
     roleSeparation?: string;
+    replyText?: string;
+    review?: {
+      rating: number;
+      comment: string;
+      suggestion: string;
+      issueTypes: string[];
+    };
+    reviewNotes?: string[];
+    conversationId?: string;
+    messageId?: string;
+    traceId?: string;
     facts?: string[];
     memoryCandidates?: string[];
     evidence?: string[];
     sourceType?: string;
     charCount?: number;
+    quality?: PersonaChunkQuality;
   };
   created_at: string;
   updated_at: string;
@@ -224,6 +410,10 @@ export interface PersonaDistillationRun {
   skill_call_id: string;
   stage_detail: {
     message?: string;
+    mode?: string;
+    conversation_id?: string;
+    evaluation_count?: number;
+    [key: string]: unknown;
   };
   persona_result: PersonaInsightsResult | null;
   persona_insights: PersonaInsightsDetail | null;
@@ -232,4 +422,252 @@ export interface PersonaDistillationRun {
   updated_at: string;
   started_at?: string;
   completed_at?: string;
+}
+
+export type DreamRunStatus = 'running' | 'ready' | 'applied' | 'skipped' | 'failed';
+
+export interface DreamStage {
+  key: string;
+  label: string;
+  summary: string;
+  done: boolean;
+}
+
+export interface DreamSignal {
+  signal_type: string;
+  title: string;
+  summary: string;
+  evidence?: Record<string, unknown>;
+  source_id: string;
+  source_type: string;
+  strength: number;
+}
+
+export interface DreamMemoryChange {
+  change_type: string;
+  category: string;
+  topic: string;
+  title?: string;
+  content: string;
+  memory_point?: string;
+  reason: string;
+  usage?: string;
+  confidence: number;
+  source_signal_ids?: string[];
+  write_target?: string;
+  review_status?: string;
+}
+
+export interface DreamSummary {
+  headline?: string;
+  run_date?: string;
+  feed?: {
+    title: string;
+    description: string;
+    observation_count: number;
+    memory_count: number;
+  };
+  remembered?: {
+    title: string;
+    description: string;
+    memory_change_count: number;
+  };
+  likeness?: {
+    title: string;
+    description: string;
+    items: string[];
+  };
+  stages?: DreamStage[];
+  signals?: DreamSignal[];
+  memory_changes?: DreamMemoryChange[];
+  memory_points?: DreamMemoryChange[];
+  brief_memory_points?: string[];
+  needs_persona_adjustment?: boolean;
+  persona_judge_reason?: string;
+  needs_new_skill?: boolean;
+  skill_judge_reason?: string;
+  skill_purpose?: string;
+  skill_test_plan?: string;
+  patch_id?: string;
+  patch_status?: string;
+  explanation?: FlowExplanation;
+}
+
+export interface DreamPatch {
+  patch_id: string;
+  run_id: string;
+  version_id: string;
+  target_version_no: string;
+  status: string;
+  title: string;
+  summary: string;
+  patch: {
+    stages?: DreamStage[];
+    signals?: DreamSignal[];
+    memory_changes?: DreamMemoryChange[];
+    memory_points?: DreamMemoryChange[];
+    brief_memory_points?: string[];
+    needs_persona_adjustment?: boolean;
+    persona_judge_reason?: string;
+    needs_new_skill?: boolean;
+    skill_judge_reason?: string;
+    skill_purpose?: string;
+    skill_test_plan?: string;
+    likeness?: string[];
+    source?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  source_observation_ids: string[];
+  source_memory_ids: string[];
+  risk_level: string;
+  created_at: string;
+  updated_at: string;
+  applied_at?: string | null;
+  created_memory_items?: { memory_id: string; content: string }[];
+}
+
+export interface DreamRun {
+  run_id: string;
+  run_key: string;
+  version_id: string;
+  run_date: string;
+  trigger_type: string;
+  direction: string;
+  status: DreamRunStatus;
+  stage: string;
+  progress: number;
+  source_start_at: string;
+  source_end_at: string;
+  source_observation_count: number;
+  source_memory_count: number;
+  signal_count: number;
+  memory_change_count: number;
+  patch_id: string;
+  summary: DreamSummary;
+  error_message: string;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  patch?: DreamPatch;
+}
+
+export type SkillCandidateStatus =
+  | 'candidate'
+  | 'testing'
+  | 'ready_for_review'
+  | 'enabled'
+  | 'rejected'
+  | 'archived';
+
+export interface SkillSandboxCaseResult {
+  case_id: string;
+  title: string;
+  input: string;
+  speaker_identity: string;
+  relationship: string;
+  baseline_response: string;
+  candidate_response: string;
+}
+
+export interface SkillSandboxRun {
+  sandbox_run_id: string;
+  candidate_id: string;
+  version_id: string;
+  status: string;
+  case_results: SkillSandboxCaseResult[];
+  model: {
+    provider?: string;
+    name?: string;
+    is_stub?: boolean;
+  };
+  error_message: string;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface SkillCandidate {
+  candidate_id: string;
+  version_id: string;
+  source_run_id: string;
+  source_patch_id: string;
+  skill_key: string;
+  display_name: string;
+  description: string;
+  what_is_skill?: string;
+  why_this_skill?: string;
+  usage?: string;
+  skill_purpose?: string;
+  skill_test_plan?: string;
+  skill_type: string;
+  trigger_rule: string;
+  forbidden_behaviors: string[];
+  skill_md_content: string;
+  eval_cases: {
+    case_id: string;
+    title: string;
+    speaker_identity: string;
+    relationship: string;
+    input: string;
+  }[];
+  source_refs: {
+    run_id: string;
+    patch_id: string;
+    reason: string;
+  }[];
+  source_relationships?: string[];
+  config?: {
+    candidate_id?: string;
+    relationships?: string[];
+    prompt_instruction?: string;
+    [key: string]: unknown;
+  };
+  status: SkillCandidateStatus;
+  review_note: string;
+  created_at: string;
+  updated_at: string;
+  tested_at?: string | null;
+  enabled_at?: string | null;
+  latest_sandbox?: SkillSandboxRun | null;
+}
+
+export interface SkillRecord {
+  skill_id: string;
+  version_id: string;
+  skill_key: string;
+  display_name: string;
+  description: string;
+  skill_type: string;
+  trigger_rule: string;
+  skill_md_path: string;
+  status: string;
+  config: {
+    candidate_id?: string;
+    relationships?: string[];
+    prompt_instruction?: string;
+    sandbox_run_id?: string;
+    [key: string]: unknown;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillCallLog {
+  skill_call_id: string;
+  skill_id?: string | null;
+  version_id: string;
+  skill_key: string;
+  caller: string;
+  input_summary: string;
+  output_summary: string;
+  status: string;
+  trace_id: string;
+  latency_ms: number;
+  metadata: {
+    conversation_id?: string;
+    relationship?: string;
+    candidate_id?: string;
+    [key: string]: unknown;
+  };
+  created_at: string;
 }

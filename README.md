@@ -1,6 +1,6 @@
-# AI Dream Agent V1.0
+# AI Dream Agent V1.2
 
-V1.0 是 AI“做梦”智能体的基础人设智能体版：它建立版本、人设、Prompt、Memory Index、Skill Registry、测试控制台对话、Trace、Observation Log 和 V1.0 快照，作为后续 Dream Worker 版本的基线。
+V1.2 在基础人设与 Dream Worker 之上加入“成长”闭环：做梦产生 Skill Candidate，经 Sandbox 对比和人工确认后启用，并在真实对话中记录调用证据。V1.0 仍保留为基础基线，V1.1 作为做梦阶段快照。
 
 当前实现是一个零外部依赖的本地可运行版本：
 
@@ -17,6 +17,7 @@ V1.0 是 AI“做梦”智能体的基础人设智能体版：它建立版本、
 cd D:\AI_dream\ai-dream-agent
 python scripts\migrate.py
 python scripts\seed_v1.py
+python scripts\upgrade_v12.py
 python scripts\run_dev.py
 ```
 
@@ -53,13 +54,17 @@ LLM_MODEL=...
 
 `APP_ENV=production` 时禁止 `USE_LLM_STUB=true`。
 
-## V1.0 不包含
+## V1.2 当前范围
 
 - 真实微信接入
-- Dream Worker 和 Dream Patch 完整链路
-- Skill Candidate 自动生成 / 测试 / 启用
 - 大规模 RAG / pgvector
 - 完整 Knowledge Boundary
 - 多 Subagent
 - 数字人
 - Bash / Shell / File Tools 进入产品 runtime
+
+已实现：
+
+- `做梦` 页从 Dream Patch 生成关系语气 Skill Candidate。
+- `成长` 页展示来源、Sandbox 前后回答对比、人工启用和正式调用日志。
+- 首个对话型 Skill 启用后会根据聊天对象关系进入回复上下文，并写入 Trace 证据。

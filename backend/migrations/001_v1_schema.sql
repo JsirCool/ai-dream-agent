@@ -160,6 +160,39 @@ CREATE TABLE IF NOT EXISTS memory_item (
 CREATE INDEX IF NOT EXISTS idx_memory_item_version_category ON memory_item(version_id, category);
 CREATE INDEX IF NOT EXISTS idx_memory_item_version_status ON memory_item(version_id, status);
 
+CREATE TABLE IF NOT EXISTS persona_facet (
+  facet_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  facet_key TEXT NOT NULL,
+  facet_group TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'review_ready',
+  source_kind TEXT NOT NULL DEFAULT '',
+  source_ref TEXT NOT NULL DEFAULT '',
+  source_run_id TEXT NOT NULL DEFAULT '',
+  source_chunk_id TEXT NOT NULL DEFAULT '',
+  source_message_id TEXT NOT NULL DEFAULT '',
+  source_evaluation_id TEXT NOT NULL DEFAULT '',
+  confidence REAL NOT NULL DEFAULT 0.5,
+  support_count INTEGER NOT NULL DEFAULT 1,
+  contradiction_count INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 0,
+  review_note TEXT NOT NULL DEFAULT '',
+  evidence_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  approved_at TEXT,
+  archived_at TEXT,
+  UNIQUE (version_id, facet_key, source_ref),
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_persona_facet_version_status_group
+  ON persona_facet(version_id, status, facet_group, updated_at);
+CREATE INDEX IF NOT EXISTS idx_persona_facet_version_key
+  ON persona_facet(version_id, facet_key, updated_at);
+
 CREATE TABLE IF NOT EXISTS skill_registry (
   skill_id TEXT PRIMARY KEY,
   version_id TEXT NOT NULL,
@@ -201,6 +234,50 @@ CREATE TABLE IF NOT EXISTS skill_call_log (
 CREATE INDEX IF NOT EXISTS idx_skill_call_log_version_skill ON skill_call_log(version_id, skill_key, created_at);
 CREATE INDEX IF NOT EXISTS idx_skill_call_log_trace ON skill_call_log(trace_id);
 
+CREATE TABLE IF NOT EXISTS skill_candidate (
+  candidate_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  source_run_id TEXT NOT NULL DEFAULT '',
+  source_patch_id TEXT NOT NULL DEFAULT '',
+  skill_key TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  skill_type TEXT NOT NULL DEFAULT 'conversation_style',
+  trigger_rule TEXT NOT NULL DEFAULT '',
+  forbidden_behaviors_json TEXT NOT NULL DEFAULT '[]',
+  skill_md_content TEXT NOT NULL DEFAULT '',
+  eval_cases_json TEXT NOT NULL DEFAULT '[]',
+  source_refs_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'candidate',
+  review_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  tested_at TEXT,
+  enabled_at TEXT,
+  UNIQUE (version_id, skill_key),
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_candidate_version_status
+  ON skill_candidate(version_id, status, updated_at);
+
+CREATE TABLE IF NOT EXISTS skill_sandbox_run (
+  sandbox_run_id TEXT PRIMARY KEY,
+  candidate_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  case_results_json TEXT NOT NULL DEFAULT '[]',
+  model_json TEXT NOT NULL DEFAULT '{}',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  completed_at TEXT,
+  FOREIGN KEY (candidate_id) REFERENCES skill_candidate(candidate_id) ON DELETE CASCADE,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_sandbox_candidate_created
+  ON skill_sandbox_run(candidate_id, created_at);
+
 CREATE TABLE IF NOT EXISTS conversation_record (
   conversation_id TEXT PRIMARY KEY,
   version_id TEXT NOT NULL,
@@ -227,6 +304,28 @@ CREATE TABLE IF NOT EXISTS conversation_message (
 );
 
 CREATE INDEX IF NOT EXISTS idx_conversation_message_conversation ON conversation_message(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS persona_reply_evaluation (
+  evaluation_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  trace_id TEXT NOT NULL DEFAULT '',
+  message_role TEXT NOT NULL DEFAULT 'assistant',
+  reply_text TEXT NOT NULL DEFAULT '',
+  rating INTEGER NOT NULL DEFAULT 0,
+  comment TEXT NOT NULL DEFAULT '',
+  suggestion TEXT NOT NULL DEFAULT '',
+  issue_types TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (conversation_id, message_id),
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE,
+  FOREIGN KEY (conversation_id) REFERENCES conversation_record(conversation_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_persona_reply_evaluation_version_conversation
+  ON persona_reply_evaluation(version_id, conversation_id, created_at);
 
 CREATE TABLE IF NOT EXISTS model_trace (
   model_trace_id TEXT PRIMARY KEY,
@@ -285,6 +384,56 @@ CREATE TABLE IF NOT EXISTS observation_log (
 
 CREATE INDEX IF NOT EXISTS idx_observation_version_event ON observation_log(version_id, event_type, processed_by_dream);
 CREATE INDEX IF NOT EXISTS idx_observation_created_at ON observation_log(created_at);
+
+CREATE TABLE IF NOT EXISTS dream_run (
+  run_id TEXT PRIMARY KEY,
+  run_key TEXT NOT NULL UNIQUE,
+  version_id TEXT NOT NULL,
+  run_date TEXT NOT NULL,
+  trigger_type TEXT NOT NULL DEFAULT 'manual',
+  direction TEXT NOT NULL DEFAULT 'daily_memory',
+  status TEXT NOT NULL DEFAULT 'running',
+  stage TEXT NOT NULL DEFAULT 'orient',
+  progress INTEGER NOT NULL DEFAULT 0,
+  source_start_at TEXT NOT NULL DEFAULT '',
+  source_end_at TEXT NOT NULL DEFAULT '',
+  source_observation_count INTEGER NOT NULL DEFAULT 0,
+  source_memory_count INTEGER NOT NULL DEFAULT 0,
+  signal_count INTEGER NOT NULL DEFAULT 0,
+  memory_change_count INTEGER NOT NULL DEFAULT 0,
+  patch_id TEXT NOT NULL DEFAULT '',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  started_at TEXT,
+  completed_at TEXT,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_dream_run_version_date ON dream_run(version_id, run_date, created_at);
+CREATE INDEX IF NOT EXISTS idx_dream_run_status ON dream_run(status, run_date);
+
+CREATE TABLE IF NOT EXISTS dream_patch (
+  patch_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  target_version_no TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'generated',
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  patch_json TEXT NOT NULL DEFAULT '{}',
+  source_observation_ids TEXT NOT NULL DEFAULT '[]',
+  source_memory_ids TEXT NOT NULL DEFAULT '[]',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  applied_at TEXT,
+  FOREIGN KEY (run_id) REFERENCES dream_run(run_id) ON DELETE CASCADE,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_dream_patch_version_status ON dream_patch(version_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS hallucination_case (
   hallucination_case_id TEXT PRIMARY KEY,

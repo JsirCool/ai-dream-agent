@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '../store/AppContext';
 import { Sparkles, Save, RefreshCw, ChevronRight, UserCircle, Upload } from 'lucide-react';
@@ -7,19 +7,37 @@ import { api, postJson } from '../lib/api';
 
 export const Persona: React.FC = () => {
   const navigate = useNavigate();
-  const { persona, setPersona, personaResult, setPersonaResult, personaInsights, setPersonaInsights } = useAppContext();
-  
-  const [localName, setLocalName] = useState(persona.name);
-  const [localInfo, setLocalInfo] = useState(persona.personalInfo);
-  const [localHistory, setLocalHistory] = useState(persona.dialogueHistory);
-  
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [currentRun, setCurrentRun] = useState<PersonaDistillationRun | null>(null);
-  const [importedFileName, setImportedFileName] = useState('');
+  const {
+    persona,
+    setPersona,
+    personaResult,
+    setPersonaResult,
+    personaInsights,
+    setPersonaInsights,
+    personaDraftName: localName,
+    setPersonaDraftName: setLocalName,
+    personaDraftInfo: localInfo,
+    setPersonaDraftInfo: setLocalInfo,
+    personaDraftHistory: localHistory,
+    setPersonaDraftHistory: setLocalHistory,
+    personaCurrentRun: currentRun,
+    setPersonaCurrentRun: setCurrentRun,
+    personaImportedFileName: importedFileName,
+    setPersonaImportedFileName: setImportedFileName,
+    personaIsGenerating: isGenerating,
+    setPersonaIsGenerating: setIsGenerating,
+    personaSaveSuccess: saveSuccess,
+    setPersonaSaveSuccess: setSaveSuccess,
+    personaErrorMessage: errorMessage,
+    setPersonaErrorMessage: setErrorMessage,
+  } = useAppContext();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pollingRunRef = useRef('');
   const canGeneratePersona = !!localName.trim() && !!localInfo.trim() && !!localHistory.trim();
+
+  const isRunInProgress = (run: PersonaDistillationRun | null) => (
+    run?.status === 'queued' || run?.status === 'extracting' || run?.status === 'synthesizing'
+  );
 
   const validateGenerateInput = () => {
     if (!localName.trim()) {
@@ -38,7 +56,10 @@ export const Persona: React.FC = () => {
   };
 
   const pollDistillationRun = async (runId: string) => {
-    while (true) {
+    if (pollingRunRef.current === runId) return;
+    pollingRunRef.current = runId;
+    try {
+      while (true) {
       await new Promise((resolve) => window.setTimeout(resolve, 1500));
       const run = await api<PersonaDistillationRun>(`/api/persona/distillation-runs/${runId}`);
       setCurrentRun(run);
@@ -58,7 +79,19 @@ export const Persona: React.FC = () => {
         return;
       }
     }
+    } finally {
+      pollingRunRef.current = '';
+    }
   };
+
+  useEffect(() => {
+    if (!currentRun?.run_id || !isRunInProgress(currentRun)) return;
+    setIsGenerating(true);
+    pollDistillationRun(currentRun.run_id).catch((error) => {
+      setErrorMessage(error instanceof Error ? error.message : '\u4eba\u8bbe\u8fdb\u5ea6\u5237\u65b0\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002');
+      setIsGenerating(false);
+    });
+  }, [currentRun?.run_id]);
 
   const handleGenerate = async () => {
     if (isGenerating) return;
@@ -104,6 +137,8 @@ export const Persona: React.FC = () => {
     setPersonaInsights(null);
     setCurrentRun(null);
     setSaveSuccess(false);
+    setErrorMessage('');
+    setIsGenerating(false);
   };
 
   const handleImportMarkdown = async (event: React.ChangeEvent<HTMLInputElement>) => {

@@ -14,13 +14,16 @@ from .model_client import build_model_client
 from .services import (
     AgentService,
     ConversationService,
+    DreamWorkerService,
     MemoryService,
     ModelProviderService,
     ObservationService,
+    PersonaFacetService,
     PersonaAIService,
     PersonaService,
     PromptService,
     ServiceError,
+    SkillCandidateService,
     SkillService,
     VersionService,
 )
@@ -31,11 +34,12 @@ class AppContext:
         self.settings = settings
         self.model_client = build_model_client(settings)
         self.distillation_recovery = PersonaAIService(settings.database_url, settings).resume_distillation_runs()
+        self.dream_scheduler = DreamWorkerService(settings.database_url, settings).start_scheduler()
 
 
 def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
-        server_version = "AIDreamAgent/1.0"
+        server_version = "AIDreamAgent/1.2"
 
         def do_OPTIONS(self) -> None:
             self._send_json({"ok": True})
@@ -77,7 +81,9 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
             memory = MemoryService(context.settings.database_url)
             conversations = ConversationService(context.settings.database_url)
             observations = ObservationService(context.settings.database_url)
+            dreams = DreamWorkerService(context.settings.database_url, context.settings)
             skills = SkillService(context.settings.database_url)
+            candidates = SkillCandidateService(context.settings.database_url, context.settings)
             model_providers = ModelProviderService(
                 context.settings.database_url, context.settings.llm_timeout_seconds
             )
@@ -104,6 +110,7 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                         "model_configured": bool(active_provider),
                         "distillation_worker": persona_ai.distillation_worker_status(),
                         "distillation_recovery": context.distillation_recovery,
+                        "dream_scheduler": dreams.scheduler_status(),
                     }
                 )
                 return
@@ -194,6 +201,34 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
+            if path == "/api/skill-candidates" and method == "GET":
+                version_id = query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(
+                    {"skill_candidates": candidates.list_candidates(version_id, query.get("status"))}
+                )
+                return
+
+            match = re.fullmatch(r"/api/skill-candidates/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(candidates.get_candidate(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/skill-candidates/([^/]+)/test", path)
+            if match and method == "POST":
+                self._send_json(candidates.run_sandbox(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/skill-candidates/([^/]+)/promote", path)
+            if match and method == "POST":
+                self._send_json(candidates.promote(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/skill-candidates/([^/]+)/(reject|archive)", path)
+            if match and method == "POST":
+                terminal_status = "rejected" if match.group(2) == "reject" else "archived"
+                self._send_json(candidates.set_terminal_status(match.group(1), terminal_status))
+                return
+
             if path == "/api/settings/models" and method == "GET":
                 self._send_json(model_providers.list_providers())
                 return
@@ -236,6 +271,90 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 return
             if path == "/api/persona/insights" and method == "GET":
                 self._send_json(persona_ai.insights())
+                return
+            if path == "/api/persona/facets" and method == "GET":
+                version_id = query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(
+                    {
+                        "facets": PersonaFacetService(context.settings.database_url).list_facets(
+                            version_id,
+                            query.get("status"),
+                            query.get("facet_group"),
+                            int(query.get("limit", "120")),
+                        ),
+                        "summary": PersonaFacetService(context.settings.database_url).status_summary(version_id),
+                    }
+                )
+                return
+            match = re.fullmatch(r"/api/persona/facets/([^/]+)/status", path)
+            if match and method == "POST":
+                self._send_json(
+                    PersonaFacetService(context.settings.database_url).set_status(
+                        match.group(1),
+                        str(payload.get("status", "")).strip(),
+                        str(payload.get("review_note", "")).strip(),
+                    )
+                )
+                return
+
+            match = re.fullmatch(r"/api/evaluations/conversations/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(persona_ai.conversation_review_detail(match.group(1)))
+                return
+            if path == "/api/evaluations/replies" and method == "POST":
+                self._send_json(persona_ai.upsert_reply_evaluation(payload), status=HTTPStatus.CREATED)
+                return
+            if path == "/api/evaluations/consolidate" and method == "POST":
+                self._send_json(persona_ai.consolidate_reviews(payload))
+                return
+
+            if path == "/api/dream/runs" and method == "GET":
+                self._send_json({"runs": dreams.list_runs(int(query.get("limit", "30")))})
+                return
+            if path == "/api/dream/runs" and method == "POST":
+                self._send_json(dreams.create_run(payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/dream/sources" and method == "GET":
+                include_processed = query.get("include_processed", "1") not in {"0", "false", "False"}
+                self._send_json(dreams.list_sources(query.get("run_date") or query.get("date"), include_processed))
+                return
+
+            match = re.fullmatch(r"/api/dream/runs/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(dreams.get_run(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/dream/runs/([^/]+)/apply", path)
+            if match and method == "POST":
+                run = dreams.get_run(match.group(1))
+                if not run.get("patch_id"):
+                    raise ServiceError(409, "dream_run_patch_missing", "这次做梦还没有生成可写入的结果")
+                self._send_json(dreams.apply_patch(run["patch_id"]))
+                return
+
+            if path == "/api/dream-patches" and method == "GET":
+                self._send_json({"patches": dreams.list_patches(int(query.get("limit", "30")))})
+                return
+
+            match = re.fullmatch(r"/api/dream-patches/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(dreams.get_patch(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/dream-patches/([^/]+)/apply", path)
+            if match and method == "POST":
+                self._send_json(dreams.apply_patch(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/dream-patches/([^/]+)/skip", path)
+            if match and method == "POST":
+                self._send_json(dreams.skip_patch(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/dream-patches/([^/]+)/rollback", path)
+            if match and method == "POST":
+                self._send_json(dreams.rollback_patch(match.group(1)))
                 return
 
             if path == "/api/agent/chat" and method == "POST":

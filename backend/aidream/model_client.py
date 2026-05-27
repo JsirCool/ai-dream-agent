@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from .config import Settings
 from .safety import SafetyDecision
@@ -79,6 +79,9 @@ class LocalStubModelClient:
 
 
 class OpenAICompatibleClient:
+    _retryable_http_statuses = {502, 503, 504}
+    _max_attempts = 3
+
     def __init__(self, config: OpenAIChatConfig) -> None:
         self.config = config
 
@@ -112,20 +115,7 @@ class OpenAICompatibleClient:
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
-                raw = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
-        except (TimeoutError, socket.timeout, ssl.SSLError) as exc:
-            if "timed out" not in str(exc).lower() and not isinstance(exc, (TimeoutError, socket.timeout)):
-                raise
-            raise RuntimeError(f"模型响应超时：超过 {self.config.timeout_seconds} 秒仍未返回。") from exc
-        except http.client.RemoteDisconnected as exc:
-            raise RuntimeError("模型服务连接中断：中转站在返回结果前关闭了连接。") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"LLM request failed: {exc.reason}") from exc
+        raw = self._request_json(request)
         content = raw["choices"][0]["message"]["content"]
         usage = raw.get("usage") or {}
         return ModelResult(
@@ -176,20 +166,7 @@ class OpenAICompatibleClient:
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
-                raw = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
-        except (TimeoutError, socket.timeout, ssl.SSLError) as exc:
-            if "timed out" not in str(exc).lower() and not isinstance(exc, (TimeoutError, socket.timeout)):
-                raise
-            raise RuntimeError(f"模型响应超时：超过 {self.config.timeout_seconds} 秒仍未返回。") from exc
-        except http.client.RemoteDisconnected as exc:
-            raise RuntimeError("模型服务连接中断：中转站在返回结果前关闭了连接。") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"LLM request failed: {exc.reason}") from exc
+        raw = self._request_json(request)
         content = extract_responses_text(raw)
         usage = raw.get("usage") or {}
         return ModelResult(
@@ -204,6 +181,43 @@ class OpenAICompatibleClient:
             is_stub=False,
             raw_response=raw,
         )
+
+    def _request_json(self, request: urllib.request.Request) -> dict[str, Any]:
+        last_error: Exception | None = None
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                if exc.code in self._retryable_http_statuses and attempt < self._max_attempts:
+                    last_error = RuntimeError(f"LLM HTTP {exc.code}: {detail}")
+                    time.sleep(self._retry_delay_seconds(attempt))
+                    continue
+                raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
+            except http.client.RemoteDisconnected as exc:
+                if attempt < self._max_attempts:
+                    last_error = exc
+                    time.sleep(self._retry_delay_seconds(attempt))
+                    continue
+                raise RuntimeError("模型服务连接中断：中转站在返回结果前关闭了连接。") from exc
+            except urllib.error.URLError as exc:
+                if isinstance(exc.reason, http.client.RemoteDisconnected) and attempt < self._max_attempts:
+                    last_error = exc
+                    time.sleep(self._retry_delay_seconds(attempt))
+                    continue
+                raise RuntimeError(f"LLM request failed: {exc.reason}") from exc
+            except (TimeoutError, socket.timeout, ssl.SSLError) as exc:
+                if "timed out" not in str(exc).lower() and not isinstance(exc, (TimeoutError, socket.timeout)):
+                    raise
+                raise RuntimeError(f"模型响应超时：超过 {self.config.timeout_seconds} 秒仍未返回。") from exc
+        if last_error is not None:
+            raise RuntimeError("模型服务连接中断：中转站在返回结果前关闭了连接。") from last_error
+        raise RuntimeError("模型请求失败")
+
+    @staticmethod
+    def _retry_delay_seconds(attempt: int) -> float:
+        return min(0.8 * (2 ** max(0, attempt - 1)), 2.5)
 
 
 def normalize_chat_completions_url(base_url: str) -> str:

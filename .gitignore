@@ -20,6 +20,7 @@ dist/
 # Local runtime data
 data/*.sqlite3
 data/*.db
+data/logs/
 *.sqlite3
 *.db
 

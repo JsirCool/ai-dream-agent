@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, Dispatch, SetStateAction, useContext, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import {
   AppletConfig,
@@ -6,11 +6,15 @@ import {
   ConversationRecord,
   ConversationSummary,
   ConversationTrace,
+  DreamRun,
   ModelSettings,
   PersonaData,
+  PersonaDistillationRun,
   PersonaInsightsDetail,
   PersonaInsightsResult
 } from '../types';
+
+export type DreamStep = 'orient' | 'process' | 'patch' | 'result';
 
 interface AppContextType {
   config: AppletConfig;
@@ -25,6 +29,22 @@ interface AppContextType {
   
   personaInsights: PersonaInsightsDetail | null;
   setPersonaInsights: (insights: PersonaInsightsDetail | null) => void;
+  personaDraftName: string;
+  setPersonaDraftName: Dispatch<SetStateAction<string>>;
+  personaDraftInfo: string;
+  setPersonaDraftInfo: Dispatch<SetStateAction<string>>;
+  personaDraftHistory: string;
+  setPersonaDraftHistory: Dispatch<SetStateAction<string>>;
+  personaCurrentRun: PersonaDistillationRun | null;
+  setPersonaCurrentRun: Dispatch<SetStateAction<PersonaDistillationRun | null>>;
+  personaImportedFileName: string;
+  setPersonaImportedFileName: Dispatch<SetStateAction<string>>;
+  personaIsGenerating: boolean;
+  setPersonaIsGenerating: Dispatch<SetStateAction<boolean>>;
+  personaSaveSuccess: boolean;
+  setPersonaSaveSuccess: Dispatch<SetStateAction<boolean>>;
+  personaErrorMessage: string;
+  setPersonaErrorMessage: Dispatch<SetStateAction<string>>;
 
   messages: ChatMessage[];
   addMessage: (msg: ChatMessage) => void;
@@ -38,6 +58,25 @@ interface AppContextType {
   refreshConversations: () => Promise<void>;
   loadConversation: (conversationId: string) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
+
+  dreamStep: DreamStep;
+  setDreamStep: Dispatch<SetStateAction<DreamStep>>;
+  dreamRunDate: string;
+  setDreamRunDate: Dispatch<SetStateAction<string>>;
+  dreamSelectedIds: string[];
+  setDreamSelectedIds: Dispatch<SetStateAction<string[]>>;
+  dreamExpandedConversationId: string;
+  setDreamExpandedConversationId: Dispatch<SetStateAction<string>>;
+  dreamCuratorNote: string;
+  setDreamCuratorNote: Dispatch<SetStateAction<string>>;
+  dreamActiveRun: DreamRun | null;
+  setDreamActiveRun: Dispatch<SetStateAction<DreamRun | null>>;
+  dreamIsProcessing: boolean;
+  setDreamIsProcessing: Dispatch<SetStateAction<boolean>>;
+  dreamMessage: string;
+  setDreamMessage: Dispatch<SetStateAction<string>>;
+  dreamError: string;
+  setDreamError: Dispatch<SetStateAction<string>>;
 }
 
 const defaultContext: AppContextType = {
@@ -50,6 +89,22 @@ const defaultContext: AppContextType = {
   setPersonaResult: () => {},
   personaInsights: null,
   setPersonaInsights: () => {},
+  personaDraftName: '',
+  setPersonaDraftName: () => {},
+  personaDraftInfo: '',
+  setPersonaDraftInfo: () => {},
+  personaDraftHistory: '',
+  setPersonaDraftHistory: () => {},
+  personaCurrentRun: null,
+  setPersonaCurrentRun: () => {},
+  personaImportedFileName: '',
+  setPersonaImportedFileName: () => {},
+  personaIsGenerating: false,
+  setPersonaIsGenerating: () => {},
+  personaSaveSuccess: false,
+  setPersonaSaveSuccess: () => {},
+  personaErrorMessage: '',
+  setPersonaErrorMessage: () => {},
   messages: [],
   addMessage: () => {},
   setMessages: () => {},
@@ -62,6 +117,24 @@ const defaultContext: AppContextType = {
   refreshConversations: async () => {},
   loadConversation: async () => {},
   deleteConversation: async () => {},
+  dreamStep: 'orient',
+  setDreamStep: () => {},
+  dreamRunDate: '',
+  setDreamRunDate: () => {},
+  dreamSelectedIds: [],
+  setDreamSelectedIds: () => {},
+  dreamExpandedConversationId: '',
+  setDreamExpandedConversationId: () => {},
+  dreamCuratorNote: '',
+  setDreamCuratorNote: () => {},
+  dreamActiveRun: null,
+  setDreamActiveRun: () => {},
+  dreamIsProcessing: false,
+  setDreamIsProcessing: () => {},
+  dreamMessage: '',
+  setDreamMessage: () => {},
+  dreamError: '',
+  setDreamError: () => {},
 };
 
 const AppContext = createContext<AppContextType>(defaultContext);
@@ -75,15 +148,50 @@ const loadFromLocal = <T,>(key: string, fallback: T): T => {
   }
 };
 
+const today = () => {
+  const date = new Date();
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+const createPersistentStateSetter = <T,>(
+  setState: Dispatch<SetStateAction<T>>,
+  key: string,
+): Dispatch<SetStateAction<T>> => (value) => {
+  setState((prev) => {
+    const next = typeof value === 'function' ? (value as (prevState: T) => T)(prev) : value;
+    localStorage.setItem(key, JSON.stringify(next));
+    return next;
+  });
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ providers: [], active_provider: null });
   const [persona, setPersonaState] = useState<PersonaData>(() => loadFromLocal('app_persona', { name: '', personalInfo: '', dialogueHistory: '' }));
   const [personaResult, setPersonaResultState] = useState<PersonaInsightsResult | null>(() => loadFromLocal('app_persona_result', null));
   const [personaInsights, setPersonaInsightsState] = useState<PersonaInsightsDetail | null>(() => loadFromLocal('app_persona_insights', null));
+  const [personaDraftNameState, setPersonaDraftNameState] = useState<string>(() => loadFromLocal('app_persona_draft_name', persona.name));
+  const [personaDraftInfoState, setPersonaDraftInfoState] = useState<string>(() => loadFromLocal('app_persona_draft_info', persona.personalInfo));
+  const [personaDraftHistoryState, setPersonaDraftHistoryState] = useState<string>(() => loadFromLocal('app_persona_draft_history', persona.dialogueHistory));
+  const [personaCurrentRunState, setPersonaCurrentRunState] = useState<PersonaDistillationRun | null>(() => loadFromLocal('app_persona_current_run', null));
+  const [personaImportedFileNameState, setPersonaImportedFileNameState] = useState<string>(() => loadFromLocal('app_persona_imported_file_name', ''));
+  const [personaIsGeneratingState, setPersonaIsGeneratingState] = useState<boolean>(() => loadFromLocal('app_persona_is_generating', false));
+  const [personaSaveSuccessState, setPersonaSaveSuccessState] = useState<boolean>(() => loadFromLocal('app_persona_save_success', false));
+  const [personaErrorMessageState, setPersonaErrorMessageState] = useState<string>(() => loadFromLocal('app_persona_error_message', ''));
   const [messages, setMessagesState] = useState<ChatMessage[]>(() => loadFromLocal('app_messages', []));
   const [contextSyncEnabled, setContextSyncEnabledState] = useState<boolean>(() => loadFromLocal('app_context_sync_enabled', true));
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [currentConversationId, setCurrentConversationIdState] = useState<string | null>(() => loadFromLocal('app_current_conversation_id', null));
+  const [dreamStepState, setDreamStepState] = useState<DreamStep>('orient');
+  const [dreamRunDateState, setDreamRunDateState] = useState<string>(() => loadFromLocal('app_dream_run_date', today()));
+  const [dreamSelectedIdsState, setDreamSelectedIdsState] = useState<string[]>(() => loadFromLocal('app_dream_selected_ids', []));
+  const [dreamExpandedConversationIdState, setDreamExpandedConversationIdState] = useState<string>(() => loadFromLocal('app_dream_expanded_conversation_id', ''));
+  const [dreamCuratorNoteState, setDreamCuratorNoteState] = useState<string>(() => loadFromLocal('app_dream_curator_note', ''));
+  const [dreamActiveRunState, setDreamActiveRunState] = useState<DreamRun | null>(() => loadFromLocal('app_dream_active_run', null));
+  const [dreamIsProcessingState, setDreamIsProcessingState] = useState<boolean>(() => loadFromLocal('app_dream_is_processing', false));
+  const [dreamMessageState, setDreamMessageState] = useState<string>(() => loadFromLocal('app_dream_message', ''));
+  const [dreamErrorState, setDreamErrorState] = useState<string>(() => loadFromLocal('app_dream_error', ''));
 
   const refreshModelSettings = async () => {
     const settings = await api<ModelSettings>('/api/settings/models');
@@ -150,6 +258,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('app_context_sync_enabled', JSON.stringify(enabled));
   };
 
+  const setPersonaDraftName = createPersistentStateSetter(setPersonaDraftNameState, 'app_persona_draft_name');
+  const setPersonaDraftInfo = createPersistentStateSetter(setPersonaDraftInfoState, 'app_persona_draft_info');
+  const setPersonaDraftHistory = createPersistentStateSetter(setPersonaDraftHistoryState, 'app_persona_draft_history');
+  const setPersonaCurrentRun = createPersistentStateSetter(setPersonaCurrentRunState, 'app_persona_current_run');
+  const setPersonaImportedFileName = createPersistentStateSetter(setPersonaImportedFileNameState, 'app_persona_imported_file_name');
+  const setPersonaIsGenerating = createPersistentStateSetter(setPersonaIsGeneratingState, 'app_persona_is_generating');
+  const setPersonaSaveSuccess = createPersistentStateSetter(setPersonaSaveSuccessState, 'app_persona_save_success');
+  const setPersonaErrorMessage = createPersistentStateSetter(setPersonaErrorMessageState, 'app_persona_error_message');
+
+  const setDreamStep = setDreamStepState;
+  const setDreamRunDate = createPersistentStateSetter(setDreamRunDateState, 'app_dream_run_date');
+  const setDreamSelectedIds = createPersistentStateSetter(setDreamSelectedIdsState, 'app_dream_selected_ids');
+  const setDreamExpandedConversationId = createPersistentStateSetter(setDreamExpandedConversationIdState, 'app_dream_expanded_conversation_id');
+  const setDreamCuratorNote = createPersistentStateSetter(setDreamCuratorNoteState, 'app_dream_curator_note');
+  const setDreamActiveRun = createPersistentStateSetter(setDreamActiveRunState, 'app_dream_active_run');
+  const setDreamIsProcessing = createPersistentStateSetter(setDreamIsProcessingState, 'app_dream_is_processing');
+  const setDreamMessage = createPersistentStateSetter(setDreamMessageState, 'app_dream_message');
+  const setDreamError = createPersistentStateSetter(setDreamErrorState, 'app_dream_error');
+
   const toChatMessages = (trace: ConversationTrace): ChatMessage[] => (
     trace.messages
       .filter((message) => message.role === 'user' || message.role === 'assistant')
@@ -210,10 +337,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       persona, setPersona,
       personaResult, setPersonaResult,
       personaInsights, setPersonaInsights,
+      personaDraftName: personaDraftNameState, setPersonaDraftName,
+      personaDraftInfo: personaDraftInfoState, setPersonaDraftInfo,
+      personaDraftHistory: personaDraftHistoryState, setPersonaDraftHistory,
+      personaCurrentRun: personaCurrentRunState, setPersonaCurrentRun,
+      personaImportedFileName: personaImportedFileNameState, setPersonaImportedFileName,
+      personaIsGenerating: personaIsGeneratingState, setPersonaIsGenerating,
+      personaSaveSuccess: personaSaveSuccessState, setPersonaSaveSuccess,
+      personaErrorMessage: personaErrorMessageState, setPersonaErrorMessage,
       messages, addMessage, setMessages, clearMessages,
       contextSyncEnabled, setContextSyncEnabled,
       conversations, currentConversationId, setCurrentConversationId,
-      refreshConversations, loadConversation, deleteConversation
+      refreshConversations, loadConversation, deleteConversation,
+      dreamStep: dreamStepState, setDreamStep,
+      dreamRunDate: dreamRunDateState, setDreamRunDate,
+      dreamSelectedIds: dreamSelectedIdsState, setDreamSelectedIds,
+      dreamExpandedConversationId: dreamExpandedConversationIdState, setDreamExpandedConversationId,
+      dreamCuratorNote: dreamCuratorNoteState, setDreamCuratorNote,
+      dreamActiveRun: dreamActiveRunState, setDreamActiveRun,
+      dreamIsProcessing: dreamIsProcessingState, setDreamIsProcessing,
+      dreamMessage: dreamMessageState, setDreamMessage,
+      dreamError: dreamErrorState, setDreamError
     }}>
       {children}
     </AppContext.Provider>
