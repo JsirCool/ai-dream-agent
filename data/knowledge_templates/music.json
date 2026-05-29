@@ -1,0 +1,21 @@
+{
+  "template_id": "music",
+  "display_name": "Music Knowledge",
+  "domain_key": "music",
+  "risk_level": "low",
+  "allowed_scope": ["basic_theory", "instrument_practice", "listening", "education_simulation"],
+  "disallowed_scope": ["medical_music_therapy_claims", "copyright_infringement_guidance"],
+  "stage_rules": [
+    { "stage_key": "middle_school", "min_age": 13 }
+  ],
+  "mastery_tiers": {
+    "25": "exposure",
+    "50": "basic practice",
+    "75": "skilled practice",
+    "100": "stage expert"
+  },
+  "source_requirements": {
+    "minimum_trust_level": "medium",
+    "ai_generated_source_allowed": true
+  }
+}

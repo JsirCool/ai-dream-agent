@@ -1,0 +1,21 @@
+{
+  "template_id": "law",
+  "display_name": "Legal Basic Knowledge",
+  "domain_key": "law",
+  "risk_level": "high",
+  "allowed_scope": ["basic_concepts", "education_simulation", "legal_history"],
+  "disallowed_scope": ["legal_advice", "case_strategy", "jurisdiction_specific_instruction"],
+  "stage_rules": [
+    { "stage_key": "college", "min_age": 19 }
+  ],
+  "mastery_tiers": {
+    "25": "exposure",
+    "50": "basic understanding",
+    "75": "advanced study",
+    "100": "licensed-domain simulation only"
+  },
+  "source_requirements": {
+    "minimum_trust_level": "high",
+    "ai_generated_source_allowed": false
+  }
+}

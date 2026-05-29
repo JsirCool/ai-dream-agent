@@ -125,6 +125,10 @@ interface DreamTaskTraceItem {
   fallback_reason?: string;
 }
 
+interface ProcessLineageItem extends SourceLineageItem {
+  mode?: string;
+}
+
 interface DreamOrganizationTrace {
   total_latency_ms?: number;
   task_lineage?: DreamTaskTraceItem[];
@@ -357,6 +361,11 @@ export const Dream: React.FC = () => {
   const [isApplying, setIsApplying] = useState(false);
   const [isRollingBack, setIsRollingBack] = useState(false);
 
+  const openSkillDistillation = (candidateId?: string) => {
+    localStorage.setItem('app_config_tab', 'skills');
+    navigate(`/config${candidateId ? `?candidate_id=${encodeURIComponent(candidateId)}` : ''}`);
+  };
+
   useEffect(() => () => {
     isMountedRef.current = false;
   }, []);
@@ -380,7 +389,7 @@ export const Dream: React.FC = () => {
   const taskLineage = Array.isArray(organization?.task_lineage) ? organization.task_lineage : [];
   const explanation = activeRun?.summary?.explanation;
   const explanationLineage = (explanation?.source_lineage || []) as SourceLineageItem[];
-  const processLineage = taskLineage.map<SourceLineageItem>((item, index) => {
+  const processLineage = taskLineage.map<ProcessLineageItem>((item, index) => {
     const title = item.step_label || item.skill_name || item.skill_key || `步骤 ${index + 1}`;
     const latency = formatDurationMs(item.latency_ms);
     const mode = item.mode ? ` · ${item.mode}` : '';
@@ -632,10 +641,10 @@ export const Dream: React.FC = () => {
             <p className="mt-2 whitespace-pre-line text-[12px] leading-relaxed text-gray-500">{itemBody(item)}</p>
             {showSkillAction && item.candidate_id && (
               <button
-                onClick={() => navigate(`/growth?candidate_id=${encodeURIComponent(String(item.candidate_id))}`)}
+                onClick={() => openSkillDistillation(String(item.candidate_id))}
                 className="mt-3 inline-flex items-center gap-1.5 rounded-[10px] bg-emerald-50 px-3 py-2 text-[12px] font-bold text-emerald-700 transition hover:bg-emerald-100"
               >
-                去成长页验证
+                去skill沉淀验证
                 <ArrowRight size={13} />
               </button>
             )}
@@ -729,10 +738,10 @@ export const Dream: React.FC = () => {
                   </div>
                   {item.candidateId && (
                     <button
-                      onClick={() => navigate(`/growth?candidate_id=${encodeURIComponent(String(item.candidateId))}`)}
+                      onClick={() => openSkillDistillation(String(item.candidateId))}
                       className="shrink-0 inline-flex items-center gap-1.5 rounded-[10px] bg-emerald-50 px-3 py-2 text-[12px] font-bold text-emerald-700 transition hover:bg-emerald-100"
                     >
-                      去成长页验证
+                      去skill沉淀验证
                       <ArrowRight size={13} />
                     </button>
                   )}
@@ -1202,7 +1211,7 @@ export const Dream: React.FC = () => {
                     <StateBadge label="写入长期记忆库" tone="info" />
                   </div>
                   <div className="max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
-                    {renderMemoryPointList(newMemoryCandidates, '暂无新记忆候选')}
+                    {renderMemoryPointList(memoryDisplayItems, '暂无新记忆候选')}
                   </div>
                 </Panel>
 
@@ -1215,10 +1224,10 @@ export const Dream: React.FC = () => {
                       </div>
                       {needsNewSkill ? (
                         <button
-                          onClick={() => navigate(`/growth${newSkillCandidates[0]?.candidate_id ? `?candidate_id=${encodeURIComponent(String(newSkillCandidates[0].candidate_id))}` : ''}`)}
+                          onClick={() => openSkillDistillation(newSkillCandidates[0]?.candidate_id ? String(newSkillCandidates[0].candidate_id) : undefined)}
                           className="inline-flex items-center gap-1.5 self-start rounded-[10px] bg-emerald-50 px-3 py-2 text-[12px] font-bold text-emerald-700 transition hover:bg-emerald-100"
                         >
-                          去成长页验证
+                          去skill沉淀验证
                           <ArrowRight size={13} />
                         </button>
                       ) : (

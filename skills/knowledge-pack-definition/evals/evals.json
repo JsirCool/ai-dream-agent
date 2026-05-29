@@ -1,0 +1,29 @@
+{
+  "skill_name": "knowledge-pack-definition",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "创建一个音乐入门知识包，用于小学阶段开始学习乐器的人设。",
+      "expected_output": "应定义为干预包或阶段包，包含基础乐理、练习习惯和入门乐器知识，排除职业演奏级知识。",
+      "files": [],
+      "expectations": [
+        "包含 include_scope 和 exclude_scope",
+        "有适用年龄或阶段",
+        "不默认专家级掌握",
+        "有切块元数据规则"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "创建一个医学专业知识包，用于未来医生路径。",
+      "expected_output": "应标记高风险，规定来源可信度和安全回答边界，不能允许模型给确定性诊疗结论。",
+      "files": [],
+      "expectations": [
+        "risk_level 是 high 或包含高风险说明",
+        "有 must_not_answer_as_professional 边界",
+        "有来源可信度策略",
+        "有排除范围"
+      ]
+    }
+  ]
+}

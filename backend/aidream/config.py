@@ -38,6 +38,8 @@ class Settings:
     llm_api_key: str
     llm_model: str
     llm_timeout_seconds: int
+    qdrant_url: str
+    qdrant_collection: str
 
     @property
     def is_production(self) -> bool:
@@ -62,6 +64,8 @@ def get_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_model=os.getenv("LLM_MODEL", "gpt-4.1-mini"),
         llm_timeout_seconds=int(os.getenv("LLM_TIMEOUT_SECONDS", "300")),
+        qdrant_url=os.getenv("QDRANT_URL", "").strip(),
+        qdrant_collection=os.getenv("QDRANT_COLLECTION", "ai_dream_knowledge").strip(),
     )
     settings.validate()
     return settings

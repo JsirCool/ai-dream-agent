@@ -1,0 +1,29 @@
+{
+  "skill_name": "intervention-branch-simulation",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "用户在小学节点干预：开始系统学习音乐。请生成新分支的干预节点。",
+      "expected_output": "应从小学节点 fork，新节点仍处于小学阶段，记录学习音乐的干预事件，并标记非主分支不可训练。",
+      "files": [],
+      "expectations": [
+        "先生成干预节点",
+        "干预节点仍属于 fork 时期",
+        "branch_role 是 simulation",
+        "is_trainable 是 false"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "用户要求从中学干预节点一键生成到工作。",
+      "expected_output": "应说明后续逐阶段调用 life-stage-simulation，不能跳过阶段，且生成结果只属于新分支。",
+      "files": [],
+      "expectations": [
+        "逐阶段生成",
+        "不跳过中间阶段",
+        "不污染源分支",
+        "不进入正式训练来源"
+      ]
+    }
+  ]
+}

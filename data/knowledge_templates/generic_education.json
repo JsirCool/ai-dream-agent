@@ -1,0 +1,21 @@
+{
+  "template_id": "generic_education",
+  "display_name": "Generic Education Knowledge",
+  "domain_key": "education",
+  "risk_level": "low",
+  "allowed_scope": ["school_curriculum", "general_learning", "education_simulation"],
+  "disallowed_scope": ["credential_claims", "high_stakes_professional_advice"],
+  "stage_rules": [
+    { "stage_key": "childhood", "min_age": 6 }
+  ],
+  "mastery_tiers": {
+    "25": "exposure",
+    "50": "basic understanding",
+    "75": "confident use",
+    "100": "stage expert"
+  },
+  "source_requirements": {
+    "minimum_trust_level": "medium",
+    "ai_generated_source_allowed": true
+  }
+}

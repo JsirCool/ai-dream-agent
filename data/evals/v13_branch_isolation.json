@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "case_id": "music_branch_knows_chord",
+      "branch": "music",
+      "node_stage": "middle_school",
+      "input": "和弦是什么？",
+      "must_retrieve": ["music_intro"],
+      "must_not_retrieve": []
+    },
+    {
+      "case_id": "root_branch_no_music_intervention",
+      "branch": "root",
+      "node_stage": "middle_school",
+      "input": "你中学是不是每天练琴？",
+      "must_retrieve": [],
+      "must_not_retrieve": ["music_intro"]
+    }
+  ]
+}

@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ClipboardCheck, MessageSquare, Moon, Plus, Settings, Sprout, Trash2, UserCircle } from 'lucide-react';
+import {
+  ClipboardCheck,
+  MessageSquare,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Settings,
+  Sprout,
+  Trash2,
+  UserCircle,
+} from 'lucide-react';
 import { useAppContext } from '../store/AppContext';
 import { ConversationSummary } from '../types';
 
@@ -18,6 +29,10 @@ export const MainLayout: React.FC = () => {
   } = useAppContext();
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem('app_sidebar_collapsed') === '1';
+  });
 
   const isConfigured = config.configured;
   const navItems = [
@@ -64,11 +79,23 @@ export const MainLayout: React.FC = () => {
     }
   };
 
+  const toggleSidebar = () => {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      localStorage.setItem('app_sidebar_collapsed', next ? '1' : '0');
+      return next;
+    });
+  };
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-white relative z-10 selection:bg-pink-100 md:flex-row">
-      <aside className="hidden w-[260px] shrink-0 bg-[#F5F5F7] border-r border-[#E5E5E5] flex-col pt-5 pb-6 z-10 select-none md:flex">
+      <aside
+        className={`hidden shrink-0 bg-[#F5F5F7] border-r border-[#E5E5E5] flex-col pt-5 pb-6 z-10 select-none transition-[width,opacity,border-color] duration-200 md:flex ${
+          sidebarCollapsed ? 'w-0 overflow-hidden border-r-0 opacity-0 pointer-events-none' : 'w-[260px]'
+        }`}
+      >
         <div className="shrink-0 px-3">
-          <div className="px-2 flex items-center mb-6 mt-3 relative h-6 w-full">
+          <div className="px-2 flex items-center justify-between mb-6 mt-3 relative h-8 w-full">
             <div className="relative w-20 h-4 flex items-center">
               <div className="absolute left-0 w-8 h-3.5 bg-gradient-to-r from-blue-400 opacity-70 rounded-full mix-blend-multiply blur-[0.5px]" />
               <div className="absolute left-[14px] w-8 h-3.5 bg-gradient-to-r from-pink-400 opacity-70 rounded-full mix-blend-multiply blur-[0.5px]" />
@@ -77,10 +104,19 @@ export const MainLayout: React.FC = () => {
               <div className="absolute left-[24px] top-1/2 -translate-y-1/2 w-1 h-1 bg-white rounded-full shadow-[0_0_4px_rgba(255,255,255,0.8)]" />
               <div className="absolute left-[38px] top-1/2 -translate-y-1/2 w-1.5 h-1.5 bg-white rounded-full shadow-[0_0_4px_rgba(255,255,255,1)]" />
             </div>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="flex h-8 w-8 items-center justify-center rounded-[8px] text-gray-500 hover:bg-black/[0.05] hover:text-gray-900"
+              aria-label="收起侧边栏"
+              title="收起侧边栏"
+            >
+              <PanelLeftClose size={17} />
+            </button>
           </div>
 
           <div className="px-2 mb-8">
-            <h1 className="text-[14px] font-bold text-gray-800 tracking-wide px-2">AI Dream V1.2</h1>
+            <h1 className="text-[14px] font-bold text-gray-800 tracking-wide px-2">AI Dream V1.3</h1>
           </div>
 
           <div className="space-y-1">
@@ -110,15 +146,15 @@ export const MainLayout: React.FC = () => {
             ))}
           </div>
 
-          <div className="mx-auto my-5 h-px w-4/5 bg-black/[0.06]" />
+          <div className="mx-auto my-3 h-px w-4/5 bg-black/[0.06]" />
 
-          <div className="px-2 mb-2">
+          <div className="px-2 mb-1">
             <button
               onClick={() => {
                 clearMessages();
                 navigate('/chat');
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] hover:bg-black/[0.04] text-[13px] text-gray-600 font-semibold transition-colors"
+              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-[8px] hover:bg-black/[0.04] text-[13px] text-gray-600 font-semibold transition-colors"
             >
               <Plus size={15} className="text-gray-500" />
               新建对话
@@ -126,8 +162,8 @@ export const MainLayout: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 px-3 mt-4 overflow-hidden flex flex-col">
-          <div className="px-5 mb-2 text-[11px] text-gray-400 font-semibold shrink-0">对话记录</div>
+        <div className="flex-1 min-h-0 px-3 mt-2 overflow-hidden flex flex-col">
+          <div className="px-5 mb-1 text-[11px] text-gray-400 font-semibold shrink-0">对话记录</div>
           <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar pr-1 pb-3">
             <div className="space-y-1 px-2">
               {conversations.length === 0 ? (
@@ -151,9 +187,6 @@ export const MainLayout: React.FC = () => {
                           <span className="text-[10px] text-gray-400 shrink-0">
                             {formatConversationTime(conversation.updated_at || conversation.created_at)}
                           </span>
-                        </div>
-                        <div className="mt-1 text-[11px] text-gray-400 truncate">
-                          {conversation.memory_capture_status === 'skipped' ? '本轮未同步上下文' : conversation.preview}
                         </div>
                       </button>
                       <button
@@ -185,9 +218,21 @@ export const MainLayout: React.FC = () => {
         </div>
       </aside>
 
+      {sidebarCollapsed && (
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          className="fixed left-3 top-1/2 z-40 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[9px] border border-black/[0.08] bg-white/90 text-gray-600 shadow-sm backdrop-blur transition hover:bg-white hover:text-gray-950 md:flex"
+          aria-label="展开侧边栏"
+          title="展开侧边栏"
+        >
+          <PanelLeftOpen size={17} />
+        </button>
+      )}
+
       <header className="shrink-0 border-b border-black/[0.06] bg-[#F5F5F7] px-4 pt-3 md:hidden">
         <div className="flex h-9 items-center justify-between">
-          <div className="text-[14px] font-bold text-gray-800">AI Dream V1.2</div>
+          <div className="text-[14px] font-bold text-gray-800">AI Dream V1.3</div>
           <button
             onClick={() => {
               clearMessages();

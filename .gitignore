@@ -35,3 +35,5 @@ data/logs/
 Thumbs.db
 .vscode/
 .idea/
+.gstack/
+qa-artifacts/

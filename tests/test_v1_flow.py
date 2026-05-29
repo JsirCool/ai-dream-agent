@@ -40,6 +40,58 @@ from aidream.utils import dumps, loads
 from scripts.upgrade_v12 import upgrade_v12
 
 
+def _minimal_persona_ai_json() -> dict:
+    return {
+        "persona_result": {
+            "identity": "测试博主的人设摘要",
+            "character": ["嘴硬但关心人"],
+            "style": ["短句", "接梗"],
+            "preferences": [],
+            "mentalModels": [],
+            "decisionHeuristics": [],
+            "interactionPatterns": [],
+            "antiPatterns": [],
+            "tensions": [],
+            "boundaries": [],
+            "memoryCandidates": [],
+        },
+        "persona_insights": {
+            "languageStyle": {
+                "tone": ["轻松"],
+                "patterns": ["先接话再回答"],
+                "emotions": [],
+                "rhythm": "短促",
+                "forbidden": [],
+                "sentenceFingerprint": {},
+                "signaturePhrases": [],
+                "styleTags": [],
+            },
+            "memoryIndex": [],
+            "baseMemory": {"background": "", "domain": "", "values": [], "commonTopics": [], "interactionStyle": ""},
+            "distillationMethod": {"sourceMode": "测试", "evidenceQuality": "测试证据", "phases": [], "tripleVerification": "", "roleSeparation": ""},
+            "qualityChecklist": {"mentalModelsCount": "0", "evidenceCoverage": "测试", "uncertaintyNotes": [], "sourceWarnings": []},
+        },
+    }
+
+
+class CapturingJsonClient:
+    def __init__(self, payload: dict | None = None) -> None:
+        self.payload = payload or _minimal_persona_ai_json()
+        self.messages_by_call: list[list[dict[str, str]]] = []
+
+    def complete(self, messages, safety):  # noqa: ANN001
+        self.messages_by_call.append(messages)
+        return ModelResult(
+            content=dumps(self.payload),
+            provider="capture",
+            model="capture-model",
+            latency_ms=1,
+            token_usage={},
+            is_stub=False,
+            raw_response={"capture": True},
+        )
+
+
 class V1FlowTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -253,6 +305,102 @@ class V1FlowTest(unittest.TestCase):
             }
         )
         return str(observation.get("observation_id") or "")
+
+    def test_generation_skill_service_loads_runtime_skill_and_marks_missing_fallback(self) -> None:
+        from aidream.skill_content import GenerationSkillService
+
+        loaded = GenerationSkillService().prompt_payload("persona_style_extraction")
+        missing = GenerationSkillService(skills_dir=Path(self.tmp.name) / "missing_skills").prompt_payload(
+            "persona_consolidation"
+        )
+
+        self.assertEqual(loaded["skill_key"], "persona_style_extraction")
+        self.assertEqual(loaded["status"], "loaded")
+        self.assertIn("persona_style_extraction", loaded["skill_name"])
+        self.assertIn("skill", loaded["content"].lower())
+        self.assertEqual(missing["skill_key"], "persona_consolidation")
+        self.assertEqual(missing["status"], "missing")
+        self.assertIn("fallback", missing["fallback_instruction"])
+
+    def test_persona_distillation_prompt_reads_persona_skill_content(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        client = CapturingJsonClient()
+        service = PersonaAIService(self.database_url)
+        service._active_distillation_client = lambda: client  # type: ignore[assignment]
+        run = {
+            "version_id": version["version_id"],
+            "run_id": "run_persona_skill",
+            "blogger_name": "测试博主",
+            "profile": "测试博主是一名创作者。",
+            "dialogue_samples": "测试博主：别急，马上。",
+            "stage_json": "{}",
+        }
+
+        service._generate_from_distillation_run(
+            run,
+            [
+                {
+                    "content": "测试博主：别急，马上。",
+                    "extraction": {"replyText": "别急，马上。", "quality": {"score": 0.8}},
+                }
+            ],
+        )
+
+        request_text = dumps(client.messages_by_call[0])
+        self.assertIn("persona_style_extraction", request_text)
+        self.assertIn("Role separation", request_text)
+
+    def test_persona_consolidation_prompt_reads_consolidation_skill_content(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        client = CapturingJsonClient()
+        service = PersonaAIService(self.database_url)
+        service._active_distillation_client = lambda: client  # type: ignore[assignment]
+        run = {
+            "version_id": version["version_id"],
+            "run_id": "run_persona_consolidation_skill",
+            "blogger_name": "测试博主",
+            "profile": "global consolidation",
+            "dialogue_samples": "",
+            "stage_json": dumps({"mode": "global_consolidation", "stats": {"confirmed_runs": 2}}),
+        }
+
+        service._generate_from_distillation_run(
+            run,
+            [
+                {
+                    "content": "第一批人设：短句接梗。",
+                    "extraction": {"replyText": "短句接梗", "quality": {"score": 0.8}},
+                }
+            ],
+        )
+
+        request_text = dumps(client.messages_by_call[0])
+        self.assertIn("persona-consolidation", request_text)
+        self.assertIn("不要平均化所有批次", request_text)
+
+    def test_dream_worker_prompts_read_three_dream_skill_files(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        self._seed_synced_dream_observation(version["version_id"], "兄弟")
+        base_client = self._mock_dream_organization_client()
+
+        class CapturingDreamClient:
+            def __init__(self) -> None:
+                self.messages_by_call: list[list[dict[str, str]]] = []
+
+            def complete(self, messages, safety):  # noqa: ANN001
+                self.messages_by_call.append(messages)
+                return base_client.complete(messages, safety)
+
+        capture = CapturingDreamClient()
+        dreams = DreamWorkerService(self.database_url)
+        dreams._dream_organization_client = lambda: capture  # type: ignore[assignment]
+
+        dreams.create_run({"curator_note": "测试 Skill 文件读取"})
+
+        self.assertEqual(len(capture.messages_by_call), 3)
+        self.assertIn("dream-memory-point-condensation", dumps(capture.messages_by_call[0]))
+        self.assertIn("dream-persona-correction-judge", dumps(capture.messages_by_call[1]))
+        self.assertIn("dream-skill-candidate-generator", dumps(capture.messages_by_call[2]))
 
     def test_v1_baseline_flow_persists_trace_and_snapshot(self) -> None:
         versions = VersionService(self.database_url)

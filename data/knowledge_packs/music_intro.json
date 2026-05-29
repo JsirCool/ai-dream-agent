@@ -1,0 +1,14 @@
+{
+  "pack_key": "music_intro",
+  "pack_type": "intervention",
+  "display_name": "音乐启蒙包",
+  "domain_key": "music",
+  "risk_level": "low",
+  "sources": [
+    {
+      "title": "基础乐理",
+      "available_from_age": 13,
+      "content": "音阶是音乐组织音高的重要方式。\n和弦由多个音同时或近似同时发声构成。\n节奏描述声音在时间中的长短、强弱与组织方式。"
+    }
+  ]
+}

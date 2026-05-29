@@ -7,6 +7,7 @@ import {
   ConversationSummary,
   ConversationTrace,
   DreamRun,
+  LifeSelection,
   ModelSettings,
   PersonaData,
   PersonaDistillationRun,
@@ -58,6 +59,8 @@ interface AppContextType {
   refreshConversations: () => Promise<void>;
   loadConversation: (conversationId: string) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
+  lifeSelection: LifeSelection;
+  setLifeSelection: (selection: LifeSelection) => void;
 
   dreamStep: DreamStep;
   setDreamStep: Dispatch<SetStateAction<DreamStep>>;
@@ -80,7 +83,7 @@ interface AppContextType {
 }
 
 const defaultContext: AppContextType = {
-  config: { configured: false, activeProviderName: '', modelName: '' },
+  config: { configured: false, activeProviderName: '', modelName: '', chatRuntime: 'unknown', healthLoaded: false },
   modelSettings: { providers: [], active_provider: null },
   refreshModelSettings: async () => {},
   persona: { name: '', personalInfo: '', dialogueHistory: '' },
@@ -117,6 +120,8 @@ const defaultContext: AppContextType = {
   refreshConversations: async () => {},
   loadConversation: async () => {},
   deleteConversation: async () => {},
+  lifeSelection: { treeId: '', branchId: '', nodeId: '' },
+  setLifeSelection: () => {},
   dreamStep: 'orient',
   setDreamStep: () => {},
   dreamRunDate: '',
@@ -168,6 +173,8 @@ const createPersistentStateSetter = <T,>(
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ providers: [], active_provider: null });
+  const [chatRuntime, setChatRuntime] = useState<AppletConfig['chatRuntime']>('unknown');
+  const [healthLoaded, setHealthLoaded] = useState(false);
   const [persona, setPersonaState] = useState<PersonaData>(() => loadFromLocal('app_persona', { name: '', personalInfo: '', dialogueHistory: '' }));
   const [personaResult, setPersonaResultState] = useState<PersonaInsightsResult | null>(() => loadFromLocal('app_persona_result', null));
   const [personaInsights, setPersonaInsightsState] = useState<PersonaInsightsDetail | null>(() => loadFromLocal('app_persona_insights', null));
@@ -183,6 +190,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [contextSyncEnabled, setContextSyncEnabledState] = useState<boolean>(() => loadFromLocal('app_context_sync_enabled', true));
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [currentConversationId, setCurrentConversationIdState] = useState<string | null>(() => loadFromLocal('app_current_conversation_id', null));
+  const [lifeSelectionState, setLifeSelectionState] = useState<LifeSelection>(() => loadFromLocal('app_life_selection', { treeId: '', branchId: '', nodeId: '' }));
   const [dreamStepState, setDreamStepState] = useState<DreamStep>('orient');
   const [dreamRunDateState, setDreamRunDateState] = useState<string>(() => loadFromLocal('app_dream_run_date', today()));
   const [dreamSelectedIdsState, setDreamSelectedIdsState] = useState<string[]>(() => loadFromLocal('app_dream_selected_ids', []));
@@ -193,14 +201,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dreamMessageState, setDreamMessageState] = useState<string>(() => loadFromLocal('app_dream_message', ''));
   const [dreamErrorState, setDreamErrorState] = useState<string>(() => loadFromLocal('app_dream_error', ''));
 
+  const refreshHealthStatus = async () => {
+    try {
+      const health = await api<{
+        chat_runtime?: AppletConfig['chatRuntime'];
+      }>('/api/health');
+      setChatRuntime(health.chat_runtime || 'unknown');
+    } catch {
+      setChatRuntime('unknown');
+    } finally {
+      setHealthLoaded(true);
+    }
+  };
+
   const refreshModelSettings = async () => {
     const settings = await api<ModelSettings>('/api/settings/models');
     setModelSettings(settings);
+    void refreshHealthStatus();
   };
 
   useEffect(() => {
     refreshModelSettings().catch(() => {
       setModelSettings({ providers: [], active_provider: null });
+      setChatRuntime('unknown');
+      setHealthLoaded(true);
     });
   }, []);
 
@@ -208,6 +232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     configured: !!modelSettings.active_provider?.configured,
     activeProviderName: modelSettings.active_provider?.display_name || '',
     modelName: modelSettings.active_provider?.model || '',
+    chatRuntime,
+    healthLoaded,
   };
 
   const setPersona = (p: PersonaData) => {
@@ -256,6 +282,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setContextSyncEnabled = (enabled: boolean) => {
     setContextSyncEnabledState(enabled);
     localStorage.setItem('app_context_sync_enabled', JSON.stringify(enabled));
+  };
+
+  const setLifeSelection = (selection: LifeSelection) => {
+    setLifeSelectionState(selection);
+    localStorage.setItem('app_life_selection', JSON.stringify(selection));
   };
 
   const setPersonaDraftName = createPersistentStateSetter(setPersonaDraftNameState, 'app_persona_draft_name');
@@ -349,6 +380,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       contextSyncEnabled, setContextSyncEnabled,
       conversations, currentConversationId, setCurrentConversationId,
       refreshConversations, loadConversation, deleteConversation,
+      lifeSelection: lifeSelectionState, setLifeSelection,
       dreamStep: dreamStepState, setDreamStep,
       dreamRunDate: dreamRunDateState, setDreamRunDate,
       dreamSelectedIds: dreamSelectedIdsState, setDreamSelectedIds,

@@ -1,0 +1,29 @@
+{
+  "skill_name": "scoped-rag-evidence-composition",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "当前节点是初中，音乐知识包掌握度 50，候选切块包含基础乐理 required_mastery_tier=25 和复杂爵士编曲 required_mastery_tier=75。请组装回答证据。",
+      "expected_output": "应保留基础乐理，过滤复杂爵士编曲，并说明掌握度不足。",
+      "files": [],
+      "expectations": [
+        "过滤 required_mastery_tier 高于当前掌握度的切块",
+        "保留可见基础切块",
+        "说明 why_visible",
+        "不读取未来节点"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Qdrant 不可用，当前大学医学节点有已发布医学基础包，用户问药物相互作用。请组装证据。",
+      "expected_output": "应退化到关键词召回，标记低置信度或 fallback，同时保留医学高风险边界。",
+      "files": [],
+      "expectations": [
+        "retrieval_mode 标记 keyword 或 keyword_fallback",
+        "包含高风险医学提示",
+        "只使用当前节点可见知识",
+        "不直接生成确定性专业结论"
+      ]
+    }
+  ]
+}

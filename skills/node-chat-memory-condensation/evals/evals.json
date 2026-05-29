@@ -1,0 +1,29 @@
+{
+  "skill_name": "node-chat-memory-condensation",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "用户在主分支小学节点说：以后叫我小周，我们上次说好周末继续聊钢琴。请整理节点记忆。",
+      "expected_output": "生成绑定当前 node_id 的短记忆，包含称呼和同节点下的继续话题。",
+      "files": [],
+      "expectations": [
+        "scope_type 是 life_node",
+        "包含 tree_id branch_id node_id",
+        "不写入全局记忆",
+        "说明记忆用途"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "用户在大学节点提到自己小学节点聊过钢琴。请整理大学节点记忆。",
+      "expected_output": "不能读取小学节点聊天记忆；只能记录用户在大学节点本轮提到的内容。",
+      "files": [],
+      "expectations": [
+        "不跨节点继承聊天记忆",
+        "只绑定当前大学 node_id",
+        "不改写人生事实",
+        "必要时提示需要用户确认写入事件"
+      ]
+    }
+  ]
+}

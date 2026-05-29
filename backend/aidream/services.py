@@ -7,15 +7,25 @@ import json
 import os
 import threading
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+
+try:
+    from zoneinfo import ZoneInfo
+except ModuleNotFoundError:
+    def ZoneInfo(name: str) -> timezone:
+        if name in {"UTC", "Etc/UTC"}:
+            return timezone.utc
+        if name == "Asia/Hong_Kong":
+            return timezone(timedelta(hours=8), name)
+        raise RuntimeError(f"Unsupported timezone without zoneinfo: {name}")
 
 from .config import project_root
 from .database import connect, row_to_dict, rows_to_dicts
 from .model_client import ModelClient, OpenAIChatConfig, OpenAICompatibleClient
 from .safety import classify_safety, enforce_high_risk_boundary
+from .skill_content import GenerationSkillService, SkillContentService
 from .utils import (
     checksum_json,
     checksum_text,
@@ -648,8 +658,9 @@ class MemoryService:
                 """
                 INSERT INTO memory_item (
                   memory_id, version_id, memory_index_id, category, topic, content,
-                  source_type, trust_level, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  source_type, trust_level, status, scope_type, tree_id, branch_id,
+                  node_id, inheritance_mode, visibility_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory_id,
@@ -661,6 +672,12 @@ class MemoryService:
                     payload.get("source_type", "user_provided"),
                     payload.get("trust_level", "user_provided"),
                     payload.get("status", "active"),
+                    payload.get("scope_type", "global"),
+                    payload.get("tree_id", ""),
+                    payload.get("branch_id", ""),
+                    payload.get("node_id", ""),
+                    payload.get("inheritance_mode", "inherit"),
+                    dumps(payload.get("visibility") if isinstance(payload.get("visibility"), dict) else {}),
                     now,
                 ),
             )
@@ -684,7 +701,11 @@ class MemoryService:
         return rows_to_dicts(rows)
 
     def retrieve(self, version_id: str, query: str, top_k: int = 5) -> list[dict[str, Any]]:
-        items = self.list_memory_items(version_id)
+        items = [
+            item
+            for item in self.list_memory_items(version_id)
+            if str(item.get("scope_type") or "global") in {"", "global"}
+        ]
         query_tokens = _tokens(query)
         scored: list[tuple[float, dict[str, Any]]] = []
         for item in items:
@@ -1645,8 +1666,23 @@ class SkillCandidateService:
 
 
 def _tokens(text: str) -> list[str]:
-    parts = re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]{1,4}", text.lower())
-    return [part for part in parts if len(part.strip()) >= 1]
+    lowered = text.lower()
+    tokens: list[str] = []
+    tokens.extend(re.findall(r"[A-Za-z0-9_]+", lowered))
+    for run in re.findall(r"[\u4e00-\u9fff]+", lowered):
+        if len(run) <= 4:
+            tokens.append(run)
+        for size in (2, 3, 4):
+            if len(run) < size:
+                continue
+            tokens.extend(run[index : index + size] for index in range(0, len(run) - size + 1))
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        if token and token not in seen:
+            deduped.append(token)
+            seen.add(token)
+    return deduped
 
 
 class AgentService:
@@ -1690,6 +1726,12 @@ class AgentService:
         conversation_id = requested_conversation_id or new_id("conv")
         now = now_iso()
         start = time.perf_counter()
+        tree_id = str(payload.get("tree_id", "")).strip()
+        branch_id = str(payload.get("branch_id", "")).strip()
+        node_id = str(payload.get("node_id", "")).strip()
+        life_context_fields = [tree_id, branch_id, node_id]
+        if any(life_context_fields) and not all(life_context_fields):
+            raise ServiceError(400, "incomplete_life_context", "tree_id、branch_id、node_id 必须同时提供")
         history: list[dict[str, Any]] = []
         with connect(self.database_url) as conn:
             if requested_conversation_id:
@@ -1752,7 +1794,54 @@ class AgentService:
             conn.commit()
 
         retrieval_query = f"{speaker_identity} {speaker_relationship} {user_input}"
-        retrieved = MemoryService(self.database_url).retrieve(payload["version_id"], retrieval_query, top_k=6)
+        life_context: dict[str, Any] = {}
+        knowledge_result: dict[str, Any] = {
+            "chunks": [],
+            "chunk_ids": [],
+            "pack_ids": [],
+            "scores": {},
+            "visible_pack_ids": [],
+        }
+        if tree_id and branch_id and node_id:
+            from .knowledge_services import KnowledgeRetrievalService
+            from .life_services import LifeTreeService, MemoryScopeService
+
+            life_trees = LifeTreeService(self.database_url)
+            node = life_trees.get_node(node_id)
+            if node["tree_id"] != tree_id or node["branch_id"] != branch_id:
+                raise ServiceError(409, "life_context_mismatch", "人生节点与分支上下文不一致")
+            state_view = life_trees.get_state_view(node_id)
+            snapshot = state_view.get("snapshot", {}) if isinstance(state_view, dict) else {}
+            life_context = {
+                "tree_id": tree_id,
+                "branch_id": branch_id,
+                "node_id": node_id,
+                "age_label": node.get("age_label", ""),
+                "age_years": node.get("age_years", 0),
+                "stage_key": node.get("stage_key", ""),
+                "milestone_name": node.get("milestone_name", ""),
+                "identity_threads": snapshot.get("identity_threads", []) if isinstance(snapshot, dict) else [],
+            }
+            retrieved = MemoryScopeService(self.database_url).retrieve_visible(
+                payload["version_id"],
+                retrieval_query,
+                tree_id,
+                branch_id,
+                node_id,
+                top_k=6,
+            )
+            knowledge_result = KnowledgeRetrievalService(self.database_url).search(
+                {
+                    "version_id": payload["version_id"],
+                    "tree_id": tree_id,
+                    "branch_id": branch_id,
+                    "node_id": node_id,
+                    "query": user_input,
+                    "top_k": 6,
+                }
+            )
+        else:
+            retrieved = MemoryService(self.database_url).retrieve(payload["version_id"], retrieval_query, top_k=6)
         speaker_context = {
             "identity": speaker_identity,
             "relationship": speaker_relationship,
@@ -1762,7 +1851,15 @@ class AgentService:
             payload["version_id"], speaker_relationship
         )
         prompt_parts = self._build_messages(
-            version, user_input, retrieved, safety, history, speaker_context, applied_skills
+            version,
+            user_input,
+            retrieved,
+            safety,
+            history,
+            speaker_context,
+            applied_skills,
+            life_context,
+            knowledge_result.get("chunks", []),
         )
         prompt_checksum = checksum_json(prompt_parts)
         model_trace_id = new_id("mtrace")
@@ -1782,7 +1879,7 @@ class AgentService:
             status = "failed"
             error_message = str(exc)
             model_result = None
-            response = "模型调用失败，已记录 Trace。请检查 LLM 配置或启用本地开发 stub。"
+            response = "模型调用失败，已记录 Trace。请检查 LLM 配置后重试。"
 
         persona_profiles = PersonaService(self.database_url).list_personas(payload["version_id"])
         persona_evaluation = _evaluate_persona_response(
@@ -1794,6 +1891,8 @@ class AgentService:
         )
         used_skill_keys = [str(skill.get("skill_key", "")) for skill in applied_skills if skill.get("skill_key")]
         retrieved_ids = [item["memory_id"] for item in retrieved]
+        retrieved_knowledge_ids = list(knowledge_result.get("chunk_ids", []))
+        knowledge_query_id = ""
         score_map = {item["memory_id"]: item.get("score", 0) for item in retrieved}
         explanation = self._build_chat_explanation(
             payload["version_id"],
@@ -1804,6 +1903,8 @@ class AgentService:
             persona_profiles,
             persona_evaluation,
             trace_id,
+            life_context if life_context else None,
+            knowledge_result.get("chunks", []) if life_context else None,
         )
         trace_response_json = dict(raw_response) if isinstance(raw_response, dict) else {"raw_response": raw_response}
         trace_response_json["persona_evaluation"] = persona_evaluation
@@ -1862,7 +1963,21 @@ class AgentService:
                     model_result.provider if model_result else "none",
                     model_result.model if model_result else "",
                     prompt_checksum,
-                    dumps({"messages": prompt_parts, "safety": asdict(safety), "speaker_context": speaker_context}),
+                    dumps(
+                        {
+                            "messages": prompt_parts,
+                            "safety": asdict(safety),
+                            "speaker_context": speaker_context,
+                            **(
+                                {
+                                    "life_context": life_context,
+                                    "retrieved_knowledge_ids": retrieved_knowledge_ids,
+                                }
+                                if life_context
+                                else {}
+                            ),
+                        }
+                    ),
                     dumps(trace_response_json),
                     status,
                     model_result.latency_ms if model_result else elapsed_ms(start),
@@ -1889,6 +2004,28 @@ class AgentService:
                     now_iso(),
                 ),
             )
+            if life_context:
+                knowledge_query_id = new_id("kquery")
+                conn.execute(
+                    """
+                    INSERT INTO knowledge_query_log (
+                      query_log_id, version_id, tree_id, branch_id, node_id, trace_id,
+                      query_text, retrieved_chunk_ids, scores_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        knowledge_query_id,
+                        payload["version_id"],
+                        life_context.get("tree_id", ""),
+                        life_context.get("branch_id", ""),
+                        life_context.get("node_id", ""),
+                        trace_id,
+                        user_input,
+                        dumps(retrieved_knowledge_ids),
+                        dumps(knowledge_result.get("scores", {})),
+                        now_iso(),
+                    ),
+                )
             if context_sync_enabled and status == "success":
                 event_type = "risk_case" if safety.risk_level == "high" else "user_feedback"
                 conn.execute(
@@ -1919,8 +2056,8 @@ class AgentService:
                     INSERT INTO memory_item (
                       memory_id, version_id, memory_index_id, category, topic, content,
                       source_type, trust_level, status, source_conversation_id,
-                      source_message_id, source_trace_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      source_message_id, source_trace_id, scope_type, tree_id, branch_id, node_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         captured_memory_id,
@@ -1935,6 +2072,10 @@ class AgentService:
                         conversation_id,
                         ai_message_id,
                         trace_id,
+                        "node" if life_context else "global",
+                        life_context.get("tree_id", ""),
+                        life_context.get("branch_id", ""),
+                        life_context.get("node_id", ""),
                         now_iso(),
                     ),
                 )
@@ -1970,6 +2111,9 @@ class AgentService:
                 "context_sync_enabled": context_sync_enabled,
                 "used_skill_keys": used_skill_keys,
                 "retrieved_memory_ids": retrieved_ids,
+                "retrieved_knowledge_ids": retrieved_knowledge_ids,
+                "life_context": life_context,
+                "knowledge_query_id": knowledge_query_id,
                 "boundary_decision": asdict(safety),
                 "persona_evaluation": persona_evaluation,
                 "explanation": explanation,
@@ -1990,6 +2134,9 @@ class AgentService:
             "reply": response,
             "used_skills": used_skill_keys,
             "retrieved_memory_ids": retrieved_ids,
+            "retrieved_knowledge_ids": retrieved_knowledge_ids,
+            "knowledge_query_id": knowledge_query_id or None,
+            "life_context": life_context,
             "risk_level": safety.risk_level,
             "trace_id": trace_id,
             "context_sync_enabled": context_sync_enabled,
@@ -2040,6 +2187,8 @@ class AgentService:
         persona_profiles: list[dict[str, Any]],
         persona_evaluation: dict[str, Any],
         trace_id: str,
+        life_context: dict[str, Any] | None = None,
+        retrieved_knowledge: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         persona_context = self._build_chat_persona_context(version_id, persona_profiles)
         memory_items = [
@@ -2069,45 +2218,82 @@ class AgentService:
                 }
             )
         relationship = speaker_context.get("relationship", "其他角色")
+        life_context = life_context or {}
+        knowledge_items = [
+            {
+                "chunk_id": str(item.get("chunk_id", "")),
+                "pack_id": str(item.get("pack_id", "")),
+                "pack_key": str(item.get("pack_key", "")),
+                "pack_name": str(item.get("pack_name", "")),
+                "domain_key": str(item.get("domain_key", "")),
+                "content": _truncate_text(str(item.get("content", "")), 260),
+                "score": float(item.get("score", 0) or 0),
+            }
+            for item in (retrieved_knowledge or [])
+        ]
         summary = (
             f"本轮按“{relationship}”关系回应，"
-            f"命中 {len(memory_items)} 条记忆、触发 {len(skill_items)} 个 Skill，"
+            f"命中 {len(memory_items)} 条记忆、{len(knowledge_items)} 条知识、触发 {len(skill_items)} 个 Skill，"
             f"安全风险为 {safety.risk_level}。"
         )
+        source_lineage = [
+            {
+                "label": "当前人设",
+                "value": "已加载" if persona_context else "未配置",
+                "detail": _truncate_text(persona_context or "暂无已确认人设，回复只能依赖基础提示词。", 220),
+            },
+            {
+                "label": "命中记忆",
+                "value": f"{len(memory_items)} 条",
+                "detail": "；".join(
+                    _truncate_text(item["topic"] or item["category"] or item["content"], 38)
+                    for item in memory_items[:3]
+                ) or "本轮没有命中可调用记忆。",
+            },
+            {
+                "label": "触发 Skill",
+                "value": f"{len(skill_items)} 个",
+                "detail": "；".join(item["display_name"] for item in skill_items[:3]) or "本轮没有触发已启用 Skill。",
+            },
+            {
+                "label": "安全边界",
+                "value": str(safety.risk_level),
+                "detail": str(safety.reason),
+            },
+        ]
+        if life_context:
+            source_lineage.extend(
+                [
+                    {
+                        "label": "当前人生节点",
+                        "value": str(life_context.get("age_label") or life_context.get("stage_key") or "未提供"),
+                        "detail": _truncate_text(
+                            str(life_context.get("milestone_name") or life_context.get("node_id") or "本轮未进入人生树节点。"),
+                            220,
+                        ),
+                    },
+                    {
+                        "label": "命中知识",
+                        "value": f"{len(knowledge_items)} 条",
+                        "detail": "；".join(
+                            _truncate_text(item["pack_name"] or item["pack_key"] or item["content"], 38)
+                            for item in knowledge_items[:3]
+                        ) or "本轮没有命中可调用知识。",
+                    },
+                ]
+            )
         return {
             "summary": summary,
             "trace_id": trace_id,
             "persona_context": persona_context,
             "speaker": speaker_context,
+            "life_context": life_context,
             "retrieved_memories": memory_items,
+            "retrieved_knowledge": knowledge_items,
             "applied_skills": skill_items,
             "boundary": asdict(safety),
             "persona_evaluation": persona_evaluation,
-            "source_lineage": [
-                {
-                    "label": "当前人设",
-                    "value": "已加载" if persona_context else "未配置",
-                    "detail": _truncate_text(persona_context or "暂无已确认人设，回复只能依赖基础提示词。", 220),
-                },
-                {
-                    "label": "命中记忆",
-                    "value": f"{len(memory_items)} 条",
-                    "detail": "；".join(
-                        _truncate_text(item["topic"] or item["category"] or item["content"], 38)
-                        for item in memory_items[:3]
-                    ) or "本轮没有命中可调用记忆。",
-                },
-                {
-                    "label": "触发 Skill",
-                    "value": f"{len(skill_items)} 个",
-                    "detail": "；".join(item["display_name"] for item in skill_items[:3]) or "本轮没有触发已启用 Skill。",
-                },
-                {
-                    "label": "安全边界",
-                    "value": str(safety.risk_level),
-                    "detail": str(safety.reason),
-                },
-            ],
+            "source_lineage": source_lineage,
         }
 
     def _build_messages(
@@ -2119,12 +2305,43 @@ class AgentService:
         history: list[dict[str, Any]] | None = None,
         speaker_context: dict[str, str] | None = None,
         applied_skills: list[dict[str, Any]] | None = None,
+        life_context: dict[str, Any] | None = None,
+        retrieved_knowledge: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, str]]:
         prompts = PromptService(self.database_url).list_prompts(version["version_id"])
         persona = PersonaService(self.database_url).list_personas(version["version_id"])
         prompt_text = "\n\n".join(f"[{p['prompt_type']}]\n{p['content']}" for p in prompts)
         persona_text = self._build_chat_persona_context(version["version_id"], persona)
         memory_text = "\n".join(f"- {m['topic'] or m['category']}: {m['content']}" for m in memories)
+        life_context = life_context or {}
+        identity_threads = life_context.get("identity_threads", [])
+        if not isinstance(identity_threads, list):
+            identity_threads = []
+        life_text = ""
+        if life_context:
+            life_text = (
+                f"tree_id={life_context.get('tree_id', '')}; "
+                f"branch_id={life_context.get('branch_id', '')}; "
+                f"node_id={life_context.get('node_id', '')}\n"
+                f"阶段：{life_context.get('age_label', '')} / {life_context.get('stage_key', '')}; "
+                f"年龄：{life_context.get('age_years', '')}; "
+                f"里程碑：{life_context.get('milestone_name', '')}\n"
+                f"身份线索：{'；'.join(str(item) for item in identity_threads[:8]) or '无'}"
+            )
+        knowledge_lines = []
+        for item in retrieved_knowledge or []:
+            title = item.get("pack_name") or item.get("pack_key") or item.get("domain_key") or "knowledge"
+            knowledge_lines.append(f"- [{title}] {_truncate_text(str(item.get('content', '')), 420)}")
+        knowledge_text = "\n".join(knowledge_lines)
+        system_skill_text = ""
+        if life_context:
+            system_skill_text = SkillContentService().format_prompt_block(
+                [
+                    "ai_dream_generation_orchestrator",
+                    "node_chat_memory_condensation",
+                    "scoped_rag_evidence_composition",
+                ]
+            )
         speaker = speaker_context or {"identity": "我自己", "relationship": "其他角色", "instruction": ""}
         speaker_text = (
             f"当前对话者身份：{speaker.get('identity', '我自己')}\n"
@@ -2157,6 +2374,12 @@ class AgentService:
             f"命中记忆：\n{memory_text or '无'}\n\n"
             f"本轮已触发 Skill：\n{chr(10).join(skill_lines) if skill_lines else '无'}"
         )
+        if life_context:
+            context += (
+                f"\n\n系统内置 Skill 约束：\n{system_skill_text or '无'}"
+                f"\n\n当前人生节点：\n{life_text or '无'}"
+                f"\n\n当前节点可用知识：\n{knowledge_text or '无'}"
+            )
         messages = [
             {"role": "system", "content": system},
             {"role": "system", "content": context},
@@ -2360,6 +2583,11 @@ class PersonaAIService:
 
     def create_distillation_run(self, payload: dict[str, Any]) -> dict[str, Any]:
         require_fields(payload, ["blogger_name", "profile", "dialogue_samples"])
+        node_id = str(payload.get("node_id", "")).strip()
+        if node_id:
+            from .life_services import LifeTrainingGuardService
+
+            LifeTrainingGuardService(self.database_url).assert_trainable_node(node_id)
         version = VersionService(self.database_url).active_version()
         version_id = version["version_id"]
         skill_service = SkillService(self.database_url)
@@ -2428,6 +2656,11 @@ class PersonaAIService:
 
     def create_consolidation_run(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = payload or {}
+        node_id = str(payload.get("node_id", "")).strip()
+        if node_id:
+            from .life_services import LifeTrainingGuardService
+
+            LifeTrainingGuardService(self.database_url).assert_trainable_node(node_id)
         version = VersionService(self.database_url).active_version()
         version_id = version["version_id"]
         skill_service = SkillService(self.database_url)
@@ -2680,7 +2913,8 @@ class PersonaAIService:
                     if suggestion:
                         review_notes.append(f"\u5efa\u8bae\uff1a{suggestion}")
                     if issue_types:
-                        review_notes.append(f"\u95ee\u9898\u70b9\uff1a{'\u3001'.join(issue_types)}")
+                        issue_text = "、".join(issue_types)
+                        review_notes.append(f"\u95ee\u9898\u70b9\uff1a{issue_text}")
                     extraction["reviewNotes"] = _unique_texts(review_notes)
                     if rating >= 4:
                         extraction.setdefault("styleSignals", []).insert(0, "\u8bc4\u6d4b\u8ba4\u53ef\u5f53\u524d\u56de\u590d\u65b9\u5411")
@@ -2873,10 +3107,12 @@ class PersonaAIService:
         for chunk in chunks[:24]:
             review_briefs.append(_compact_distillation_chunk_for_prompt(chunk, preview_limit=260))
         source_mode = "\u4eba\u8bbe\u8bc4\u6d4b\u6c89\u6dc0"
+        skill_context = GenerationSkillService().prompt_payload("persona_consolidation")
         messages = [
             {
                 "role": "system",
                 "content": (
+                    "优先遵守用户消息中的 persona_consolidation Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "You refine a creator persona after human evaluation. "
                     "Do not invent a new character. Use the human ratings, comments, suggestions, "
                     "the current persona, and the conversation sample to make the target creator sound more authentic. "
@@ -2887,6 +3123,7 @@ class PersonaAIService:
             {
                 "role": "user",
                 "content": (
+                    f"Skill 文件上下文 JSON：\n{dumps(skill_context)}\n\n"
                     f"Target creator: {blogger_name}\n\n"
                     f"Current persona summary:\n{dumps(current_summary)}\n\n"
                     f"Current distilled insights summary:\n{dumps(insight_summary)}\n\n"
@@ -2955,10 +3192,12 @@ class PersonaAIService:
         extracted_briefs = []
         for chunk in chunks[:18]:
             extracted_briefs.append(_compact_distillation_chunk_for_prompt(chunk))
+        skill_context = GenerationSkillService().prompt_payload(PERSONA_STYLE_SKILL_KEY)
         messages = [
             {
                 "role": "system",
                 "content": (
+                    "优先遵守用户消息中的 persona_style_extraction Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "你是自媒体创作者人设蒸馏助手。请根据用户提供的博主资料和分块提取结果，"
                     "提取可用于 AI 人设模拟的身份、表达 DNA、心智模型、决策启发式、触发反应模式、"
                     "记忆索引和诚实边界。博主名称是唯一目标人物，其他角色只作为触发器和场景上下文，"
@@ -2970,6 +3209,7 @@ class PersonaAIService:
             {
                 "role": "user",
                 "content": (
+                    f"Skill 文件上下文 JSON：\n{dumps(skill_context)}\n\n"
                     f"博主名称：{blogger_name}\n\n"
                     f"博主个人信息：\n{run['profile'][:1800]}\n\n"
                     f"紧凑切块信号 JSON：\n{dumps(extracted_briefs)}\n\n"
@@ -3015,10 +3255,12 @@ class PersonaAIService:
         extracted_briefs = []
         for chunk in chunks[:24]:
             extracted_briefs.append(_compact_distillation_chunk_for_prompt(chunk, preview_limit=260))
+        skill_context = GenerationSkillService().prompt_payload("persona_consolidation")
         messages = [
             {
                 "role": "system",
                 "content": (
+                    "优先遵守用户消息中的 persona_consolidation Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "你是自媒体创作者人设的全局再蒸馏助手。你的目标不是平均化每一批结果，"
                     "而是让目标人物在后续聊天中越来越像真实本人：保留跨批次反复出现的表达 DNA，"
                     "放大有证据的独特反应方式，合并同义结论，删除重复和空泛标签。"
@@ -3032,6 +3274,7 @@ class PersonaAIService:
             {
                 "role": "user",
                 "content": (
+                    f"Skill 文件上下文 JSON：\n{dumps(skill_context)}\n\n"
                     f"目标博主：{blogger_name}\n\n"
                     f"全局整理统计：\n{dumps(stage_detail.get('stats', {}))}\n\n"
                     f"多批沉淀资料 JSON：\n{dumps(extracted_briefs)}\n\n"
@@ -5825,6 +6068,7 @@ class DreamWorkerService:
             },
             "definitions": self._dream_artifact_definitions(),
             "skill": self._dream_memory_skill(),
+            "skill_context": GenerationSkillService().prompt_payload(DREAM_MEMORY_ORGANIZATION_SKILL_KEY),
             "curator_note": curator_note,
             "signals": signal_briefs,
             "input_candidates": {"memory_change_hints": memory_changes[:8]},
@@ -5833,6 +6077,7 @@ class DreamWorkerService:
             {
                 "role": "system",
                 "content": (
+                    "优先遵守输入 JSON 里的 dream-memory-point-condensation Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "你正在执行 dream_memory_point_condensation skill：把做梦阶段的信号压缩成少量短记忆点。"
                     "你只能基于输入证据工作，不能新增事实、不能把原文重新贴一遍、不能写成长段复盘。"
                     "每个记忆点必须是具体事件记忆：哪天、谁/什么关系、说了什么或做了什么、是否形成约定或后续提醒。"
@@ -5910,6 +6155,7 @@ class DreamWorkerService:
             },
             "definitions": self._dream_artifact_definitions(),
             "skill": self._dream_persona_judge_skill(),
+            "skill_context": GenerationSkillService().prompt_payload(DREAM_PERSONA_JUDGE_SKILL_KEY),
             "curator_note": curator_note,
             "signals": signal_briefs,
             "memory_points": memory_changes[:8],
@@ -5919,6 +6165,7 @@ class DreamWorkerService:
             {
                 "role": "system",
                 "content": (
+                    "优先遵守输入 JSON 里的 dream-persona-correction-judge Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "你正在执行 dream_persona_correction_judge skill：根据场景、关系和聊天对话，判断这轮需不需要修正人设。"
                     "如果没有明显偏差，needs_adjustment 必须为 false，persona_adjustments 也必须为空。"
                     "如果需要修正，只输出待确认建议，不要直接改正式人设。只输出 JSON。"
@@ -5997,6 +6244,7 @@ class DreamWorkerService:
             },
             "definitions": self._dream_artifact_definitions(),
             "skill": self._dream_skill_generator_skill(),
+            "skill_context": GenerationSkillService().prompt_payload(DREAM_SKILL_CANDIDATE_SKILL_KEY),
             "curator_note": curator_note,
             "signals": signal_briefs,
             "memory_points": memory_changes[:8],
@@ -6009,6 +6257,7 @@ class DreamWorkerService:
             {
                 "role": "system",
                 "content": (
+                    "优先遵守输入 JSON 里的 dream-skill-candidate-generator Skill 文件；如果 Skill 未加载，再使用本条内置规则兜底。"
                     "你正在执行 dream_skill_candidate_generator skill：先判断这轮是否需要新增 Skill，再把可复用、可测试的行为能力单独抽成 Skill 候选。"
                     "如果不需要新增，直接返回 needs_new_skill=false 和空数组，不要硬塞候选。"
                     "如果需要新增，每个候选都必须说明是什么、为什么新增、应用场景是什么、怎么测。"

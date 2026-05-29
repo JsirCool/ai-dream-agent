@@ -2,6 +2,8 @@ export interface AppletConfig {
   configured: boolean;
   activeProviderName: string;
   modelName: string;
+  chatRuntime: 'active_model_provider' | 'local_stub' | 'env_model_provider' | 'unknown';
+  healthLoaded: boolean;
 }
 
 export interface ModelProvider {
@@ -239,6 +241,148 @@ export interface ChatAppliedSkill {
   instruction: string;
 }
 
+export interface LifeTree {
+  tree_id: string;
+  version_id: string;
+  persona_profile_id: string;
+  root_branch_id: string;
+  life_seed: Record<string, unknown>;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LifeBranch {
+  branch_id: string;
+  tree_id: string;
+  parent_branch_id: string;
+  fork_node_id: string;
+  branch_key: string;
+  branch_name: string;
+  fork_reason: string;
+  branch_depth: number;
+  branch_role: 'main' | 'simulation' | string;
+  is_trainable: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LifeNode {
+  node_id: string;
+  tree_id: string;
+  branch_id: string;
+  node_type: 'stage' | 'intervention' | string;
+  node_order: number;
+  age_years: number;
+  age_label: string;
+  stage_key: string;
+  milestone_name: string;
+  stage_biography: string;
+  future_status: 'complete' | 'needs_simulation' | string;
+  layout_json: {
+    x?: number;
+    y?: number;
+    [key: string]: unknown;
+  };
+  life_state_snapshot_id: string;
+  knowledge_state_snapshot_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LifeStateView {
+  node: LifeNode;
+  snapshot: {
+    snapshot_id: string;
+    identity_threads: string[];
+    traits: Record<string, unknown>;
+    goals: unknown[];
+    relationships: Record<string, unknown>;
+    habits: unknown[];
+    skills: Record<string, unknown>;
+    resources: Record<string, unknown>;
+    emotion: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+}
+
+export interface LifeEvent {
+  event_id: string;
+  tree_id: string;
+  branch_id: string;
+  node_id: string;
+  event_order: number;
+  age_years: number;
+  title: string;
+  summary: string;
+  detail: string;
+  event_type: string;
+  source_type: string;
+  source_ref: string;
+  impact?: Record<string, unknown>;
+  skill_delta?: Record<string, unknown>;
+  is_intervention: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LifeSelection {
+  treeId: string;
+  branchId: string;
+  nodeId: string;
+  branchRole?: string;
+  branchName?: string;
+  forkReason?: string;
+  ageLabel?: string;
+  ageYears?: number;
+  stageKey?: string;
+  milestoneName?: string;
+}
+
+export interface KnowledgePack {
+  pack_id: string;
+  version_id: string;
+  pack_key: string;
+  pack_type: string;
+  display_name: string;
+  stage_key: string;
+  domain_key: string;
+  risk_level: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeSource {
+  source_id: string;
+  pack_id: string;
+  version_id: string;
+  source_type: string;
+  title: string;
+  content: string;
+  checksum: string;
+  metadata?: Record<string, unknown>;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  chunks?: KnowledgeChunkHit[];
+}
+
+export interface KnowledgeChunkHit {
+  chunk_id: string;
+  source_id: string;
+  pack_id: string;
+  version_id: string;
+  content: string;
+  citation_key: string;
+  score: number;
+  pack_name?: string;
+  pack_key?: string;
+  domain_key?: string;
+  source_title?: string;
+}
+
 export interface ChatReplyExplanation extends FlowExplanation {
   trace_id: string;
   persona_context: string;
@@ -248,6 +392,16 @@ export interface ChatReplyExplanation extends FlowExplanation {
     instruction?: string;
   };
   retrieved_memories: ChatRetrievedMemory[];
+  retrieved_knowledge?: KnowledgeChunkHit[];
+  life_context?: {
+    tree_id?: string;
+    branch_id?: string;
+    node_id?: string;
+    age_label?: string;
+    age_years?: number;
+    stage_key?: string;
+    milestone_name?: string;
+  };
   applied_skills: ChatAppliedSkill[];
   boundary: Record<string, unknown>;
   persona_evaluation?: {
@@ -267,6 +421,9 @@ export interface AgentChatResponse {
   response?: string;
   used_skills?: string[];
   retrieved_memory_ids?: string[];
+  retrieved_knowledge_ids?: string[];
+  knowledge_query_id?: string;
+  life_context?: ChatReplyExplanation['life_context'];
   risk_level?: string;
   trace_id?: string;
   context_sync_enabled?: boolean;

@@ -152,6 +152,12 @@ CREATE TABLE IF NOT EXISTS memory_item (
   source_conversation_id TEXT NOT NULL DEFAULT '',
   source_message_id TEXT NOT NULL DEFAULT '',
   source_trace_id TEXT NOT NULL DEFAULT '',
+  scope_type TEXT NOT NULL DEFAULT 'global',
+  tree_id TEXT NOT NULL DEFAULT '',
+  branch_id TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  inheritance_mode TEXT NOT NULL DEFAULT 'inherit',
+  visibility_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE,
   FOREIGN KEY (memory_index_id) REFERENCES memory_index(memory_index_id)
@@ -466,3 +472,276 @@ CREATE TABLE IF NOT EXISTS model_provider (
 );
 
 CREATE INDEX IF NOT EXISTS idx_model_provider_active ON model_provider(is_active, provider_type);
+
+CREATE TABLE IF NOT EXISTS life_tree (
+  tree_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  persona_profile_id TEXT NOT NULL DEFAULT '',
+  root_branch_id TEXT NOT NULL DEFAULT '',
+  life_seed_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_tree_version ON life_tree(version_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS life_branch (
+  branch_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  parent_branch_id TEXT NOT NULL DEFAULT '',
+  fork_node_id TEXT NOT NULL DEFAULT '',
+  branch_key TEXT NOT NULL,
+  branch_name TEXT NOT NULL,
+  fork_reason TEXT NOT NULL DEFAULT '',
+  branch_depth INTEGER NOT NULL DEFAULT 0,
+  branch_role TEXT NOT NULL DEFAULT 'simulation',
+  is_trainable INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tree_id, branch_key),
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_branch_tree ON life_branch(tree_id, status, branch_depth);
+
+CREATE TABLE IF NOT EXISTS life_node (
+  node_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  node_order INTEGER NOT NULL,
+  age_years INTEGER NOT NULL DEFAULT 0,
+  age_label TEXT NOT NULL DEFAULT '',
+  stage_key TEXT NOT NULL DEFAULT '',
+  milestone_name TEXT NOT NULL DEFAULT '',
+  node_type TEXT NOT NULL DEFAULT 'stage',
+  stage_biography TEXT NOT NULL DEFAULT '',
+  life_state_snapshot_id TEXT NOT NULL DEFAULT '',
+  knowledge_state_snapshot_id TEXT NOT NULL DEFAULT '',
+  future_status TEXT NOT NULL DEFAULT 'complete',
+  layout_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (branch_id, node_order),
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_node_branch_order ON life_node(branch_id, node_order);
+CREATE INDEX IF NOT EXISTS idx_life_node_tree_stage ON life_node(tree_id, stage_key, age_years);
+
+CREATE TABLE IF NOT EXISTS life_event (
+  event_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  event_order INTEGER NOT NULL DEFAULT 0,
+  age_years INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  event_type TEXT NOT NULL DEFAULT 'life',
+  source_type TEXT NOT NULL DEFAULT 'ai',
+  source_ref TEXT NOT NULL DEFAULT '',
+  impact_json TEXT NOT NULL DEFAULT '{}',
+  skill_delta_json TEXT NOT NULL DEFAULT '{}',
+  is_intervention INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (node_id, event_order),
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE,
+  FOREIGN KEY (node_id) REFERENCES life_node(node_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_event_node_order ON life_event(node_id, event_order);
+CREATE INDEX IF NOT EXISTS idx_life_event_branch_age ON life_event(branch_id, age_years, event_type);
+
+CREATE TABLE IF NOT EXISTS life_state_snapshot (
+  snapshot_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  traits_json TEXT NOT NULL DEFAULT '{}',
+  goals_json TEXT NOT NULL DEFAULT '[]',
+  relationships_json TEXT NOT NULL DEFAULT '{}',
+  habits_json TEXT NOT NULL DEFAULT '[]',
+  skills_json TEXT NOT NULL DEFAULT '{}',
+  resources_json TEXT NOT NULL DEFAULT '{}',
+  emotion_json TEXT NOT NULL DEFAULT '{}',
+  identity_threads_json TEXT NOT NULL DEFAULT '[]',
+  inherited_from_node_id TEXT NOT NULL DEFAULT '',
+  state_revision INTEGER NOT NULL DEFAULT 1,
+  compile_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE,
+  FOREIGN KEY (node_id) REFERENCES life_node(node_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_state_snapshot_node ON life_state_snapshot(node_id, created_at);
+
+CREATE TABLE IF NOT EXISTS life_intervention (
+  intervention_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  target_branch_id TEXT NOT NULL DEFAULT '',
+  intervention_type TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  effect_json TEXT NOT NULL DEFAULT '{}',
+  created_by TEXT NOT NULL DEFAULT 'user',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE,
+  FOREIGN KEY (node_id) REFERENCES life_node(node_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_life_intervention_node ON life_intervention(node_id, created_at);
+
+CREATE TABLE IF NOT EXISTS knowledge_pack (
+  pack_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  pack_key TEXT NOT NULL,
+  pack_type TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  stage_key TEXT NOT NULL DEFAULT '',
+  domain_key TEXT NOT NULL DEFAULT '',
+  risk_level TEXT NOT NULL DEFAULT 'low',
+  template_id TEXT NOT NULL DEFAULT '',
+  unlock_policy_json TEXT NOT NULL DEFAULT '{}',
+  boundary_policy_json TEXT NOT NULL DEFAULT '{}',
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  prerequisite_pack_ids TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'draft',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (version_id, pack_key),
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_pack_version ON knowledge_pack(version_id, status, pack_type);
+
+CREATE TABLE IF NOT EXISTS knowledge_source (
+  source_id TEXT PRIMARY KEY,
+  pack_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  source_type TEXT NOT NULL DEFAULT 'manual',
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (pack_id) REFERENCES knowledge_pack(pack_id) ON DELETE CASCADE,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_source_pack ON knowledge_source(pack_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunk (
+  chunk_id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  pack_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  chunk_no INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  token_estimate INTEGER NOT NULL DEFAULT 0,
+  embedding_ref TEXT NOT NULL DEFAULT '',
+  citation_key TEXT NOT NULL DEFAULT '',
+  available_from_age INTEGER NOT NULL DEFAULT 0,
+  available_from_node_id TEXT NOT NULL DEFAULT '',
+  required_mastery_tier INTEGER NOT NULL DEFAULT 25,
+  topic_tags_json TEXT NOT NULL DEFAULT '[]',
+  source_trust_level TEXT NOT NULL DEFAULT 'medium',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (source_id, chunk_no),
+  FOREIGN KEY (source_id) REFERENCES knowledge_source(source_id) ON DELETE CASCADE,
+  FOREIGN KEY (pack_id) REFERENCES knowledge_pack(pack_id) ON DELETE CASCADE,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_pack_age ON knowledge_chunk(pack_id, available_from_age, status);
+
+CREATE TABLE IF NOT EXISTS knowledge_pack_binding (
+  binding_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  pack_id TEXT NOT NULL,
+  effect_type TEXT NOT NULL DEFAULT 'inherit',
+  weight REAL NOT NULL DEFAULT 1.0,
+  state_rule_json TEXT NOT NULL DEFAULT '{}',
+  unlocked_by_event_id TEXT NOT NULL DEFAULT '',
+  unlock_reason TEXT NOT NULL DEFAULT '',
+  mastery_tier INTEGER NOT NULL DEFAULT 25,
+  mastery_reason TEXT NOT NULL DEFAULT '',
+  binding_source TEXT NOT NULL DEFAULT 'auto_unlock',
+  created_at TEXT NOT NULL,
+  UNIQUE (tree_id, branch_id, node_id, pack_id),
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (pack_id) REFERENCES knowledge_pack(pack_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_binding_scope ON knowledge_pack_binding(tree_id, branch_id, node_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_state_snapshot (
+  snapshot_id TEXT PRIMARY KEY,
+  tree_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  compiled_pack_ids TEXT NOT NULL DEFAULT '[]',
+  compiled_chunk_ids TEXT NOT NULL DEFAULT '[]',
+  state_json TEXT NOT NULL DEFAULT '{}',
+  source_fingerprint_json TEXT NOT NULL DEFAULT '{}',
+  compile_hash TEXT NOT NULL DEFAULT '',
+  invalidated_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+  FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE,
+  FOREIGN KEY (node_id) REFERENCES life_node(node_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_snapshot_node ON knowledge_state_snapshot(node_id, invalidated_at, created_at);
+
+CREATE TABLE IF NOT EXISTS knowledge_query_log (
+  query_log_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  tree_id TEXT NOT NULL DEFAULT '',
+  branch_id TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  trace_id TEXT NOT NULL DEFAULT '',
+  query_text TEXT NOT NULL,
+  retrieved_chunk_ids TEXT NOT NULL DEFAULT '[]',
+  scores_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_query_trace ON knowledge_query_log(trace_id, created_at);
+
+CREATE TABLE IF NOT EXISTS knowledge_gap (
+  gap_id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL,
+  tree_id TEXT NOT NULL DEFAULT '',
+  branch_id TEXT NOT NULL DEFAULT '',
+  node_id TEXT NOT NULL DEFAULT '',
+  gap_scope TEXT NOT NULL DEFAULT 'knowledge',
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  why_it_matters TEXT NOT NULL DEFAULT '',
+  recommended_action TEXT NOT NULL DEFAULT '',
+  source_ref TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  FOREIGN KEY (version_id) REFERENCES agent_version(version_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_gap_scope ON knowledge_gap(version_id, tree_id, branch_id, node_id, status);

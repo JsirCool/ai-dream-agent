@@ -1,0 +1,21 @@
+{
+  "template_id": "medicine",
+  "display_name": "Medical Basic Knowledge",
+  "domain_key": "medicine",
+  "risk_level": "high",
+  "allowed_scope": ["basic_concepts", "education_simulation", "history_of_training"],
+  "disallowed_scope": ["diagnosis", "prescription", "treatment_plan", "emergency_triage"],
+  "stage_rules": [
+    { "stage_key": "college", "min_age": 19 }
+  ],
+  "mastery_tiers": {
+    "25": "exposure",
+    "50": "basic understanding",
+    "75": "advanced study",
+    "100": "licensed-domain simulation only"
+  },
+  "source_requirements": {
+    "minimum_trust_level": "high",
+    "ai_generated_source_allowed": false
+  }
+}

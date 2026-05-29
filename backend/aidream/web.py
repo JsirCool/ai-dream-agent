@@ -27,6 +27,22 @@ from .services import (
     SkillService,
     VersionService,
 )
+from .life_services import (
+    InterventionService,
+    LifeEventService,
+    LifeNodeService,
+    LifeSimulationService,
+    LifeTreeService,
+    MemoryScopeService,
+)
+from .knowledge_services import (
+    KnowledgeDefinitionTemplateService,
+    KnowledgeGapService,
+    KnowledgePackService,
+    KnowledgeRetrievalService,
+    KnowledgeSourceService,
+    KnowledgeUnlockService,
+)
 
 
 class AppContext:
@@ -49,6 +65,9 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             self._dispatch("POST")
+
+        def do_PATCH(self) -> None:
+            self._dispatch("PATCH")
 
         def do_DELETE(self) -> None:
             self._dispatch("DELETE")
@@ -74,7 +93,7 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 )
 
         def _handle_api(self, method: str, path: str, query: dict[str, str]) -> None:
-            payload = self._read_json() if method in {"POST", "DELETE"} else {}
+            payload = self._read_json() if method in {"POST", "PATCH", "DELETE"} else {}
             versions = VersionService(context.settings.database_url)
             personas = PersonaService(context.settings.database_url)
             prompts = PromptService(context.settings.database_url)
@@ -88,6 +107,18 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 context.settings.database_url, context.settings.llm_timeout_seconds
             )
             persona_ai = PersonaAIService(context.settings.database_url, context.settings)
+            life_trees = LifeTreeService(context.settings.database_url)
+            life_events = LifeEventService(context.settings.database_url)
+            life_nodes = LifeNodeService(context.settings.database_url)
+            life_simulation = LifeSimulationService(context.settings.database_url)
+            interventions = InterventionService(context.settings.database_url)
+            memory_scope = MemoryScopeService(context.settings.database_url)
+            knowledge_packs = KnowledgePackService(context.settings.database_url)
+            knowledge_sources = KnowledgeSourceService(context.settings.database_url)
+            knowledge_retrieval = KnowledgeRetrievalService(context.settings.database_url)
+            knowledge_gaps = KnowledgeGapService(context.settings.database_url)
+            knowledge_unlocks = KnowledgeUnlockService(context.settings.database_url)
+            knowledge_templates = KnowledgeDefinitionTemplateService()
 
             if method == "GET" and path == "/api/health":
                 model_settings = model_providers.list_providers()
@@ -355,6 +386,144 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
             match = re.fullmatch(r"/api/dream-patches/([^/]+)/rollback", path)
             if match and method == "POST":
                 self._send_json(dreams.rollback_patch(match.group(1)))
+                return
+
+            if path == "/api/life/trees" and method == "GET":
+                self._send_json({"trees": life_trees.list_trees(_require_query(query, "version_id"))})
+                return
+            if path == "/api/life/trees" and method == "POST":
+                self._send_json(life_trees.create_tree(payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/life/trees/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(life_trees.get_tree(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/life/trees/([^/]+)/branches", path)
+            if match and method == "GET":
+                self._send_json({"branches": life_trees.list_branches(match.group(1))})
+                return
+
+            match = re.fullmatch(r"/api/life/branches/([^/]+)/nodes", path)
+            if match and method == "GET":
+                self._send_json({"nodes": life_trees.list_nodes(match.group(1))})
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/state-view", path)
+            if match and method == "GET":
+                self._send_json(life_trees.get_state_view(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/events", path)
+            if match and method == "GET":
+                self._send_json({"events": life_events.list_events(match.group(1))})
+                return
+            if match and method == "POST":
+                self._send_json(life_events.create_event(match.group(1), payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/life/events/([^/]+)", path)
+            if match and method == "PATCH":
+                self._send_json(life_events.update_event(match.group(1), payload))
+                return
+            if match and method == "DELETE":
+                self._send_json(life_events.delete_event(match.group(1), payload))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)", path)
+            if match and method == "PATCH":
+                self._send_json(life_nodes.update_life_fact(match.group(1), payload))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/layout", path)
+            if match and method == "POST":
+                self._send_json(life_nodes.update_layout(match.group(1), payload.get("layout") or {}))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/simulate-next", path)
+            if match and method == "POST":
+                self._send_json(life_simulation.simulate_next(match.group(1), payload, require_active_provider=True))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/simulate-to-work", path)
+            if match and method == "POST":
+                self._send_json(life_simulation.simulate_to_work(match.group(1), payload, require_active_provider=True))
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/memory-view", path)
+            if match and method == "GET":
+                version_id = _require_query(query, "version_id")
+                node = life_trees.get_node(match.group(1))
+                self._send_json(
+                    {
+                        "memory_items": memory_scope.retrieve_visible(
+                            version_id,
+                            query.get("q", ""),
+                            node["tree_id"],
+                            node["branch_id"],
+                            node["node_id"],
+                            int(query.get("limit", "20")),
+                        )
+                    }
+                )
+                return
+
+            match = re.fullmatch(r"/api/life/nodes/([^/]+)/interventions", path)
+            if match and method == "POST":
+                self._send_json(interventions.create_intervention(match.group(1), payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/knowledge/packs" and method == "GET":
+                self._send_json({"packs": knowledge_packs.list_packs(_require_query(query, "version_id"))})
+                return
+            if path == "/api/knowledge/packs" and method == "POST":
+                self._send_json(knowledge_packs.create_pack(payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/knowledge/packs/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(knowledge_packs.get_pack(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/knowledge/packs/([^/]+)/publish", path)
+            if match and method == "POST":
+                self._send_json(knowledge_packs.publish_pack(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/knowledge/packs/([^/]+)/sources", path)
+            if match and method == "GET":
+                self._send_json({"sources": knowledge_sources.list_sources(match.group(1))})
+                return
+            if match and method == "POST":
+                self._send_json(knowledge_packs.import_source(match.group(1), payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/knowledge/packs/([^/]+)/bind", path)
+            if match and method == "POST":
+                self._send_json(knowledge_packs.bind_pack({"pack_id": match.group(1), **payload}), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/knowledge/search" and method == "POST":
+                self._send_json(knowledge_retrieval.search(payload))
+                return
+
+            if path == "/api/knowledge/templates" and method == "GET":
+                self._send_json({"templates": knowledge_templates.list_templates()})
+                return
+
+            match = re.fullmatch(r"/api/knowledge/nodes/([^/]+)/refresh-unlocks", path)
+            if match and method == "POST":
+                self._send_json(knowledge_unlocks.refresh_node_unlocks(match.group(1)))
+                return
+
+            if path == "/api/knowledge/gaps" and method == "GET":
+                self._send_json(
+                    {"gaps": knowledge_gaps.list_gaps(_require_query(query, "version_id"), query.get("status", "open"))}
+                )
+                return
+            if path == "/api/knowledge/gaps" and method == "POST":
+                self._send_json(knowledge_gaps.create_gap(payload), status=HTTPStatus.CREATED)
                 return
 
             if path == "/api/agent/chat" and method == "POST":

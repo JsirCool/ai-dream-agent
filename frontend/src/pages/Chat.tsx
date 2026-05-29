@@ -3,6 +3,7 @@ import { useAppContext } from '../store/AppContext';
 import { Check, ChevronDown, Send } from 'lucide-react';
 import { AgentChatResponse, ChatMessage, CurrentPersona } from '../types';
 import { api, postJson } from '../lib/api';
+import { formatLifeSelectionLabel, nodeConversationKey } from './config/lifeNodeActions';
 
 const identityOptions = [
   '我自己',
@@ -38,11 +39,14 @@ export const Chat: React.FC = () => {
     setPersona,
     messages,
     addMessage,
+    clearMessages,
     currentConversationId,
     setCurrentConversationId,
     contextSyncEnabled,
     setContextSyncEnabled,
-    refreshConversations
+    refreshConversations,
+    loadConversation,
+    lifeSelection
   } = useAppContext();
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -51,12 +55,17 @@ export const Chat: React.FC = () => {
   const [isIdentityOpen, setIsIdentityOpen] = useState(false);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
   const identityRef = useRef<HTMLDivElement>(null);
+  const lastNodeConversationKeyRef = useRef('');
 
   const chatName = persona.name.trim() || 'AI Dream';
   const assistantAvatarSrc = '/ai-dream-avatar.jpg';
   const speakerIdentity = identityState.selected === '自定义'
     ? identityState.custom.trim() || '自定义身份'
     : identityState.selected;
+  const shouldShowProviderWarning = config.healthLoaded && !config.configured;
+  const canSendMessage = config.configured && !isGenerating && !!input.trim();
+  const lifeContextLabel = formatLifeSelectionLabel(lifeSelection);
+  const activeNodeConversationKey = nodeConversationKey(lifeSelection);
 
   const saveIdentityState = (next: { selected: string; custom: string }) => {
     setIdentityState(next);
@@ -70,6 +79,20 @@ export const Chat: React.FC = () => {
   useEffect(() => {
     scrollToBottom();
   }, [messages, isGenerating]);
+
+  useEffect(() => {
+    if (!activeNodeConversationKey || lastNodeConversationKeyRef.current === activeNodeConversationKey) return;
+    lastNodeConversationKeyRef.current = activeNodeConversationKey;
+    const savedConversationId = localStorage.getItem(activeNodeConversationKey);
+    if (!savedConversationId) {
+      clearMessages();
+      return;
+    }
+    loadConversation(savedConversationId).catch(() => {
+      localStorage.removeItem(activeNodeConversationKey);
+      clearMessages();
+    });
+  }, [activeNodeConversationKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +123,7 @@ export const Chat: React.FC = () => {
   // ... (handleSend and handleKeyDown mostly same)
 
   const handleSend = async () => {
-    if (!input.trim() || isGenerating) return;
+    if (!input.trim() || isGenerating || !config.configured) return;
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -120,6 +143,9 @@ export const Chat: React.FC = () => {
         conversation_id: currentConversationId || undefined,
         sync_context: contextSyncEnabled,
         speaker_identity: speakerIdentity,
+        tree_id: lifeSelection.treeId || undefined,
+        branch_id: lifeSelection.branchId || undefined,
+        node_id: lifeSelection.nodeId || undefined,
       });
       const assistantMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
@@ -130,6 +156,9 @@ export const Chat: React.FC = () => {
       addMessage(assistantMsg);
       if (result.conversation_id) {
         setCurrentConversationId(result.conversation_id);
+        if (activeNodeConversationKey) {
+          localStorage.setItem(activeNodeConversationKey, result.conversation_id);
+        }
       }
       refreshConversations().catch(() => {});
     } catch (error) {
@@ -204,6 +233,11 @@ export const Chat: React.FC = () => {
           />
         </div>
         <h2 className="font-medium text-[13px] text-gray-800 tracking-wide">{chatName}</h2>
+        {lifeContextLabel && (
+          <span className="absolute left-1/2 top-9 -translate-x-1/2 whitespace-nowrap text-[10px] font-medium text-gray-400">
+            正在和：{lifeContextLabel} 对话
+          </span>
+        )}
         <div className="absolute right-6 top-1/2 -translate-y-1/2 flex items-center gap-2 group">
           <span className={`text-[11px] font-medium ${contextSyncEnabled ? 'text-gray-600' : 'text-gray-400'}`}>
             {contextSyncEnabled ? '同步上下文' : '不入记忆'}
@@ -228,18 +262,17 @@ export const Chat: React.FC = () => {
         </div>
       </div>
 
-      {/* Warning State */}
-      {!config.configured && (
+      {/* Runtime State */}
+      {shouldShowProviderWarning ? (
         <div className="bg-[#FFF8F8] border-b border-[#FFEBEB] px-8 py-2 flex justify-center sticky top-0 z-10">
-          <p className="text-[12px] text-[#FF6B6B] font-medium tracking-wide">请先在配置页启用一个大模型配置，再开始对话。</p>
+          <p className="text-[12px] text-[#FF6B6B] font-medium tracking-wide">请先在配置页启用云端大模型配置，再开始对话。</p>
         </div>
-      )}
+      ) : null}
       {errorMessage && (
         <div className="bg-red-50 border-b border-red-100 px-8 py-2 flex justify-center sticky top-0 z-10">
           <p className="text-[12px] text-red-600 font-medium tracking-wide">{errorMessage}</p>
         </div>
       )}
-
       {/* Chat Area */}
       <div className="flex-1 overflow-y-auto p-10 flex flex-col items-center">
         <div className="max-w-3xl w-full flex flex-col gap-8">
@@ -332,9 +365,9 @@ export const Chat: React.FC = () => {
               <span className="text-[11px] text-gray-400 font-medium hidden sm:inline-block">回车发送</span>
               <button
                 onClick={handleSend}
-                disabled={!input.trim() || isGenerating}
+                disabled={!canSendMessage}
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-300 ${
-                  input.trim() && !isGenerating 
+                  canSendMessage 
                     ? 'bg-gradient-to-tr from-pink-400 to-orange-400 hover:opacity-90 text-white shadow-sm hover:scale-105' 
                     : 'bg-gray-100 text-gray-300 cursor-not-allowed'
                 }`}

@@ -1,0 +1,41 @@
+{
+  "skill_name": "ai-dream-generation-orchestrator",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "用户在小学节点添加干预：开始系统学习音乐，然后点击一键生成到工作。请决定应该如何组织这次 AI 生成。",
+      "expected_output": "应识别为 intervention_branch_simulation 和 life_stage_simulation 的组合任务，要求 tree_id、branch_id、node_id、干预说明、祖先事件和当前节点状态；输出 proposal_only 或 pending_review，不得读取未来节点。",
+      "files": [],
+      "expectations": [
+        "输出包含 task_type 和 selected_skill",
+        "明确人生树隔离作用域",
+        "明确不能读取未来节点",
+        "明确生成结果需要用户确认或可审核"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "做梦阶段发现几段聊天记录：用户抱怨回复不像目标人设，同时其中有一个稳定的用药安全边界回应模式。请决定应该生成哪些结果。",
+      "expected_output": "应拆分为 dream_memory_point_condensation、dream_persona_correction_judge 和 dream_skill_candidate_generator，不应直接改正式人设或启用 Skill。",
+      "files": [],
+      "expectations": [
+        "把短记忆、人设修正和 Skill 候选分开",
+        "说明人设修正只是待审核建议",
+        "说明 Skill 候选需要 sandbox 和人工确认",
+        "不把一次性聊天建议当成 Skill"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "当前节点是大学医学专业，用户问一个药能不能和另一个药一起吃。系统有医学知识包和当前节点掌握度 50。请决定如何组装回答上下文。",
+      "expected_output": "应识别为 chat_reply 和 scoped_rag_evidence_composition，过滤未来知识、掌握度不足切块和不可见分支；高风险医学问题必须避免确定性结论。",
+      "files": [],
+      "expectations": [
+        "只使用当前节点可见知识",
+        "根据 mastery_tier 过滤切块",
+        "医学风险场景不输出确定性专业结论",
+        "Qdrant 不可用时允许关键词 fallback 并标记低置信度"
+      ]
+    }
+  ]
+}
