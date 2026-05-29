@@ -1732,6 +1732,7 @@ class AgentService:
         life_context_fields = [tree_id, branch_id, node_id]
         if any(life_context_fields) and not all(life_context_fields):
             raise ServiceError(400, "incomplete_life_context", "tree_id、branch_id、node_id 必须同时提供")
+        preflight_model_client = self._model_client(require_active_provider=True) if frontend_payload else None
         history: list[dict[str, Any]] = []
         with connect(self.database_url) as conn:
             if requested_conversation_id:
@@ -1867,7 +1868,7 @@ class AgentService:
         error_message = ""
         raw_response: dict[str, Any] = {}
         try:
-            model_client = self._model_client(require_active_provider=frontend_payload)
+            model_client = preflight_model_client or self._model_client()
             model_result = model_client.complete(prompt_parts, safety)
             response = enforce_high_risk_boundary(model_result.content, safety)
             if safety.risk_level != "high":

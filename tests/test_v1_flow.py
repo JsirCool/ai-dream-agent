@@ -520,6 +520,9 @@ class V1FlowTest(unittest.TestCase):
         with self.assertRaises(ServiceError) as ctx:
             AgentService(self.database_url, LocalStubModelClient()).chat({"message": "你好"})
         self.assertEqual(ctx.exception.code, "model_provider_required")
+        with connect(self.database_url) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM conversation_record").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM conversation_message").fetchone()[0], 0)
 
     def test_model_provider_saves_responses_options(self) -> None:
         providers = ModelProviderService(self.database_url)
