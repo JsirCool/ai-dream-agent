@@ -87,6 +87,21 @@ def main() -> None:
         )
         simulated = LifeSimulationService(database_url, allow_test_fallback=True).simulate_to_work(fork["first_node_id"])
         assert_true(simulated["created_count"] >= 1, "simulate-to-work must create future stages")
+        simulated_nodes = trees.list_nodes(fork["branch"]["branch_id"])
+        assert_true(
+            [node["stage_key"] for node in simulated_nodes] == [
+                "middle_school",
+                "high_school",
+                "college",
+                "early_career",
+            ],
+            "simulate-to-work must produce a complete branch timeline",
+        )
+        assert_true(simulated_nodes[-1]["future_status"] == "complete", "work node must be complete")
+        assert_true(
+            len(LifeEventService(database_url).list_events(simulated["last_node_id"])) >= 1,
+            "generated work node must include expandable events",
+        )
 
         before_layout_count = len(trees.list_nodes(root["branch_id"]))
         LifeNodeService(database_url).update_layout(middle["node_id"], {"x": 300, "y": 200})
@@ -180,6 +195,49 @@ def main() -> None:
         )
         assert_true([chunk["required_mastery_tier"] for chunk in fork_result["chunks"]] == [25], "mastery filter failed")
         assert_true(root_result["chunks"] == [], "root branch must not read intervention knowledge")
+
+        node_chat = AgentService(database_url, LocalStubModelClient()).chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "user_input": "What is rhythm?",
+                "sync_context": True,
+                "tree_id": tree["tree_id"],
+                "branch_id": fork["branch"]["branch_id"],
+                "node_id": fork["first_node_id"],
+            }
+        )
+        assert_true(node_chat["life_context"]["node_id"] == fork["first_node_id"], "node chat must keep life context")
+        assert_true(node_chat["retrieved_knowledge_ids"], "node chat must retrieve scoped knowledge evidence")
+        assert_true(node_chat["memory_capture_status"] == "captured", "node chat must capture scoped long-term memory")
+        continued_chat = AgentService(database_url, LocalStubModelClient()).chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "conversation_id": node_chat["conversation_id"],
+                "user_input": "Continue in this same node.",
+                "sync_context": False,
+                "tree_id": tree["tree_id"],
+                "branch_id": fork["branch"]["branch_id"],
+                "node_id": fork["first_node_id"],
+            }
+        )
+        assert_true(continued_chat["conversation_id"] == node_chat["conversation_id"], "same node must reuse conversation")
+        expect_service_error(
+            "conversation_life_context_mismatch",
+            lambda: AgentService(database_url, LocalStubModelClient()).chat(
+                {
+                    "version_id": version["version_id"],
+                    "channel": "test_console",
+                    "conversation_id": node_chat["conversation_id"],
+                    "user_input": "Try to move this chat into the root middle-school node.",
+                    "sync_context": False,
+                    "tree_id": tree["tree_id"],
+                    "branch_id": root["branch_id"],
+                    "node_id": middle["node_id"],
+                }
+            ),
+        )
 
         fake = FakeVectorStore()
         vector_packs = KnowledgePackService(database_url, vector_store=fake)

@@ -56,6 +56,10 @@ def _add_column_if_missing(conn: sqlite3.Connection, table: str, column: str, de
 def _run_lightweight_migrations(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "conversation_record", "context_sync_enabled", "INTEGER NOT NULL DEFAULT 1")
     _add_column_if_missing(conn, "conversation_record", "memory_capture_status", "TEXT NOT NULL DEFAULT 'legacy'")
+    _add_column_if_missing(conn, "conversation_record", "scope_type", "TEXT NOT NULL DEFAULT 'global'")
+    _add_column_if_missing(conn, "conversation_record", "tree_id", "TEXT NOT NULL DEFAULT ''")
+    _add_column_if_missing(conn, "conversation_record", "branch_id", "TEXT NOT NULL DEFAULT ''")
+    _add_column_if_missing(conn, "conversation_record", "node_id", "TEXT NOT NULL DEFAULT ''")
     _add_column_if_missing(conn, "memory_item", "source_conversation_id", "TEXT NOT NULL DEFAULT ''")
     _add_column_if_missing(conn, "memory_item", "source_message_id", "TEXT NOT NULL DEFAULT ''")
     _add_column_if_missing(conn, "memory_item", "source_trace_id", "TEXT NOT NULL DEFAULT ''")
@@ -86,6 +90,9 @@ def _run_lightweight_migrations(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "knowledge_pack_binding", "binding_source", "TEXT NOT NULL DEFAULT 'auto_unlock'")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_memory_item_source_conversation ON memory_item(source_conversation_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_conversation_life_scope ON conversation_record(tree_id, branch_id, node_id)"
     )
     conn.executescript(
         """

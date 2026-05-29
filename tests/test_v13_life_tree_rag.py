@@ -88,6 +88,10 @@ class V13LifeTreeRagTest(unittest.TestCase):
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(memory_item)").fetchall()
             }
+            conversation_columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(conversation_record)").fetchall()
+            }
 
         for column in {
             "scope_type",
@@ -98,6 +102,14 @@ class V13LifeTreeRagTest(unittest.TestCase):
             "visibility_json",
         }:
             self.assertIn(column, memory_columns)
+
+        for column in {
+            "scope_type",
+            "tree_id",
+            "branch_id",
+            "node_id",
+        }:
+            self.assertIn(column, conversation_columns)
 
         with connect(self.database_url) as conn:
             branch_columns = {
@@ -1017,6 +1029,61 @@ class V13LifeTreeRagTest(unittest.TestCase):
             message_count = conn.execute("SELECT COUNT(*) FROM conversation_message").fetchone()[0]
         self.assertEqual(conversation_count, 0)
         self.assertEqual(message_count, 0)
+
+    def test_node_conversation_cannot_continue_in_another_life_node(self) -> None:
+        from aidream.life_services import LifeTreeService
+        from aidream.model_client import LocalStubModelClient
+        from aidream.services import AgentService, ConversationService, ServiceError
+
+        version = self._create_version()
+        trees = LifeTreeService(self.database_url)
+        tree = trees.create_tree({"version_id": version["version_id"]})
+        root = trees.list_branches(tree["tree_id"])[0]
+        child, middle = trees.list_nodes(root["branch_id"])[:2]
+        agent = AgentService(self.database_url, LocalStubModelClient())
+
+        first = agent.chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "user_input": "这个节点记住我在童年学画画",
+                "sync_context": False,
+                "tree_id": tree["tree_id"],
+                "branch_id": root["branch_id"],
+                "node_id": child["node_id"],
+            }
+        )
+
+        continued = agent.chat(
+            {
+                "version_id": version["version_id"],
+                "channel": "test_console",
+                "conversation_id": first["conversation_id"],
+                "user_input": "继续刚才的话题",
+                "sync_context": False,
+                "tree_id": tree["tree_id"],
+                "branch_id": root["branch_id"],
+                "node_id": child["node_id"],
+            }
+        )
+        self.assertEqual(continued["conversation_id"], first["conversation_id"])
+        self.assertEqual(len(ConversationService(self.database_url).trace(first["conversation_id"])["messages"]), 4)
+
+        with self.assertRaises(ServiceError) as err:
+            agent.chat(
+                {
+                    "version_id": version["version_id"],
+                    "channel": "test_console",
+                    "conversation_id": first["conversation_id"],
+                    "user_input": "把童年的聊天带到中学节点",
+                    "sync_context": False,
+                    "tree_id": tree["tree_id"],
+                    "branch_id": root["branch_id"],
+                    "node_id": middle["node_id"],
+                }
+            )
+        self.assertEqual(err.exception.code, "conversation_life_context_mismatch")
+        self.assertEqual(len(ConversationService(self.database_url).trace(first["conversation_id"])["messages"]), 4)
 
 
     def test_knowledge_gap_service_records_branch_node_gap(self) -> None:

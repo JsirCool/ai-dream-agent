@@ -1746,6 +1746,7 @@ class AgentService:
                     raise ServiceError(404, "conversation_not_found", "对话不存在或已被删除")
                 if conversation["version_id"] != payload["version_id"]:
                     raise ServiceError(409, "conversation_version_mismatch", "对话不属于当前 V1.0 版本")
+                self._assert_conversation_life_scope(conversation, tree_id, branch_id, node_id)
                 history = rows_to_dicts(
                     conn.execute(
                         """
@@ -1772,8 +1773,9 @@ class AgentService:
                     """
                     INSERT INTO conversation_record (
                       conversation_id, version_id, channel, status, risk_level,
-                      context_sync_enabled, memory_capture_status, trace_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, 'created', ?, ?, ?, ?, ?, ?)
+                      context_sync_enabled, memory_capture_status, scope_type,
+                      tree_id, branch_id, node_id, trace_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, 'created', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         conversation_id,
@@ -1782,6 +1784,10 @@ class AgentService:
                         safety.risk_level,
                         int(context_sync_enabled),
                         "pending" if context_sync_enabled else "skipped",
+                        "node" if tree_id and branch_id and node_id else "global",
+                        tree_id,
+                        branch_id,
+                        node_id,
                         trace_id,
                         now,
                         now,
@@ -2162,6 +2168,38 @@ class AgentService:
         if require_active_provider:
             raise ServiceError(400, "model_provider_required", "请先在配置页启用一个大模型配置。")
         return self.model_client
+
+    def _assert_conversation_life_scope(
+        self,
+        conversation: dict[str, Any],
+        tree_id: str,
+        branch_id: str,
+        node_id: str,
+    ) -> None:
+        requested_life_context = bool(tree_id and branch_id and node_id)
+        stored_tree_id = str(conversation.get("tree_id", "") or "").strip()
+        stored_branch_id = str(conversation.get("branch_id", "") or "").strip()
+        stored_node_id = str(conversation.get("node_id", "") or "").strip()
+        stored_scope = str(conversation.get("scope_type", "") or "global").strip()
+        stored_life_context = stored_scope == "node" or bool(stored_tree_id or stored_branch_id or stored_node_id)
+
+        if stored_life_context:
+            if not requested_life_context or (
+                stored_tree_id != tree_id or stored_branch_id != branch_id or stored_node_id != node_id
+            ):
+                raise ServiceError(
+                    409,
+                    "conversation_life_context_mismatch",
+                    "节点对话只能在创建它的人生树节点中继续。",
+                )
+            return
+
+        if requested_life_context:
+            raise ServiceError(
+                409,
+                "conversation_life_context_mismatch",
+                "普通对话不能直接接入人生树节点，请为该节点创建新的对话。",
+            )
 
     @staticmethod
     def _bool_payload(value: Any, default: bool = True) -> bool:
