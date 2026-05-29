@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { MessageCircle, Play, Plus, RefreshCw } from 'lucide-react';
-import { ApiError, api } from '../../lib/api';
-import { LifeBranch, LifeEvent, LifeNode } from '../../types';
+import { BookOpen, Brain, MessageCircle, Play, Plus, RefreshCw } from 'lucide-react';
+import { ApiError, api, postJson } from '../../lib/api';
+import { KnowledgeSearchResult, LifeBranch, LifeEvent, LifeNode, LifeNodeMemoryItem } from '../../types';
+import { buildLifeNodeEvidenceQuery, buildLifeNodeEvidenceSummary } from './lifeNodeEvidence';
 
 interface LifeInspectorProps {
+  versionId: string;
   node: LifeNode | null;
   branch: LifeBranch | null;
   onChat: () => void;
@@ -16,6 +18,7 @@ interface LifeInspectorProps {
 }
 
 export const LifeInspector: React.FC<LifeInspectorProps> = ({
+  versionId,
   node,
   branch,
   onChat,
@@ -32,6 +35,9 @@ export const LifeInspector: React.FC<LifeInspectorProps> = ({
   const [eventTitle, setEventTitle] = useState('');
   const [eventDetail, setEventDetail] = useState('');
   const [pendingEdit, setPendingEdit] = useState<'' | 'biography' | 'event'>('');
+  const [memoryItems, setMemoryItems] = useState<LifeNodeMemoryItem[]>([]);
+  const [knowledgeChunks, setKnowledgeChunks] = useState<KnowledgeSearchResult['chunks']>([]);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -42,13 +48,61 @@ export const LifeInspector: React.FC<LifeInspectorProps> = ({
     setExpandedEventId('');
     if (!node) {
       setEvents([]);
+      setMemoryItems([]);
+      setKnowledgeChunks([]);
       return;
     }
     onMessage?.('');
     api<{ events: LifeEvent[] }>(`/api/life/nodes/${encodeURIComponent(node.node_id)}/events`)
       .then((result) => setEvents(result.events))
       .catch(() => setEvents([]));
-  }, [node?.node_id]);
+  }, [node?.node_id, onMessage]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!node || !branch || !versionId) {
+      setMemoryItems([]);
+      setKnowledgeChunks([]);
+      setEvidenceLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    const query = buildLifeNodeEvidenceQuery(node, branch);
+    setEvidenceLoading(true);
+    Promise.all([
+      api<{ memory_items: LifeNodeMemoryItem[] }>(
+        `/api/life/nodes/${encodeURIComponent(node.node_id)}/memory-view?version_id=${encodeURIComponent(versionId)}&q=${encodeURIComponent(query)}&limit=6`,
+      ).catch(() => ({ memory_items: [] })),
+      postJson<KnowledgeSearchResult>('/api/knowledge/search', {
+        version_id: versionId,
+        tree_id: node.tree_id,
+        branch_id: node.branch_id,
+        node_id: node.node_id,
+        query,
+        top_k: 6,
+      }).catch(() => ({
+        retrieval_mode: 'unavailable',
+        query,
+        visible_pack_ids: [],
+        pack_ids: [],
+        chunk_ids: [],
+        scores: {},
+        chunks: [],
+      })),
+    ])
+      .then(([memoryResult, knowledgeResult]) => {
+        if (cancelled) return;
+        setMemoryItems(memoryResult.memory_items);
+        setKnowledgeChunks(knowledgeResult.chunks);
+      })
+      .finally(() => {
+        if (!cancelled) setEvidenceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [branch, node, versionId]);
 
   if (!node || !branch) {
     return (
@@ -63,6 +117,11 @@ export const LifeInspector: React.FC<LifeInspectorProps> = ({
     branch.is_trainable === 1 &&
     node.stage_key === 'early_career' &&
     node.future_status === 'complete';
+  const evidenceSummary = buildLifeNodeEvidenceSummary({
+    memoryCount: memoryItems.length,
+    knowledgeCount: knowledgeChunks.length,
+    loading: evidenceLoading,
+  });
 
   const confirmOverwrite = async () => {
     if (!pendingEdit) return;
@@ -160,6 +219,48 @@ export const LifeInspector: React.FC<LifeInspectorProps> = ({
           <RefreshCw size={15} /> 一键生成到工作
         </button>
       </div>
+
+      <section className="mt-5 rounded-[8px] border border-black/[0.08] bg-[#FAFAFC] p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="text-[13px] font-bold text-gray-950">节点证据范围</div>
+            <p className="mt-1 text-[12px] leading-5 text-gray-500">{evidenceSummary}</p>
+          </div>
+          {evidenceLoading && <span className="text-[11px] font-semibold text-gray-400">读取中</span>}
+        </div>
+        <div className="mt-3 grid gap-2">
+          <div className="rounded-[8px] bg-white p-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold text-gray-900">
+              <Brain size={14} /> 可调用记忆
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {memoryItems.slice(0, 3).map((item) => (
+                <div key={item.memory_id} className="text-[12px] leading-5 text-gray-600">
+                  <span className="font-semibold text-gray-800">{item.topic || item.category}</span>
+                  <span className="text-gray-400"> · </span>
+                  {item.content}
+                </div>
+              ))}
+              {!memoryItems.length && <div className="text-[12px] text-gray-400">暂无节点记忆</div>}
+            </div>
+          </div>
+          <div className="rounded-[8px] bg-white p-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold text-gray-900">
+              <BookOpen size={14} /> 命中知识
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {knowledgeChunks.slice(0, 3).map((chunk) => (
+                <div key={chunk.chunk_id} className="text-[12px] leading-5 text-gray-600">
+                  <span className="font-semibold text-gray-800">{chunk.pack_name || chunk.pack_key || '知识包'}</span>
+                  <span className="text-gray-400"> · </span>
+                  {chunk.content}
+                </div>
+              ))}
+              {!knowledgeChunks.length && <div className="text-[12px] text-gray-400">暂无命中知识</div>}
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="mt-5">
         <div className="text-[13px] font-bold text-gray-950">阶段小传</div>

@@ -327,6 +327,20 @@ export interface LifeEvent {
   updated_at: string;
 }
 
+export interface LifeNodeMemoryItem {
+  memory_id: string;
+  category: string;
+  topic: string;
+  content: string;
+  source_type: string;
+  trust_level: string;
+  score?: number;
+  scope_type?: string;
+  tree_id?: string;
+  branch_id?: string;
+  node_id?: string;
+}
+
 export interface LifeSelection {
   treeId: string;
   branchId: string;
@@ -381,6 +395,17 @@ export interface KnowledgeChunkHit {
   pack_key?: string;
   domain_key?: string;
   source_title?: string;
+  required_mastery_tier?: number;
+}
+
+export interface KnowledgeSearchResult {
+  retrieval_mode: string;
+  query: string;
+  visible_pack_ids: string[];
+  pack_ids: string[];
+  chunk_ids: string[];
+  scores: Record<string, number>;
+  chunks: KnowledgeChunkHit[];
 }
 
 export interface ChatReplyExplanation extends FlowExplanation {

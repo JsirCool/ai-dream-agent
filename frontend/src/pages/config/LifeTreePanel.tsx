@@ -289,6 +289,7 @@ export const LifeTreePanel: React.FC = () => {
       </main>
 
       <LifeInspector
+        versionId={versionId}
         node={selectedNode}
         branch={selectedBranch}
         onChat={() => {
