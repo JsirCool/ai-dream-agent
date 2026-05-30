@@ -1,3 +1,8 @@
+---
+name: persona_style_extraction
+description: 当 AI Dream Agent 需要从人物资料、公开视频对话、短视频脚本、访谈或评测反馈中生成可审核的人设草稿时使用。此 Skill 负责角色分离、素材分级、公开人设提取和日常人格候选生成；商业口播、其他角色口吻和未经确认的私下人格推断不得直接写入长期人设。
+---
+
 # persona_style_extraction
 
 ## Purpose
@@ -57,6 +62,26 @@ For creator transcripts like short-video scenes, interviews, couple dialogue, st
 - If a target line is a co-speech line such as `老婆&贱笑`, use it only as weak style evidence and mark lower confidence.
 - Preserve noisy but meaningful verbal habits such as fillers, surprise words, self-correction, denial, and laughter when they are spoken by the target persona.
 
+## Two-layer Persona Model
+
+The output must keep public evidence and private inference separate:
+
+1. `publicPersona`: publicly observable creator persona. It may enter the default review draft because it is supported by provided public material.
+2. `dailyPersonaCandidates`: inferred traits that may improve ordinary private conversation, but may also be caused by scripts, camera presentation, or selective editing. Every item must remain `pending` and `待人工确认` until a human explicitly accepts it.
+
+Never place an unconfirmed daily-persona candidate directly into long-term persona, memory, or chat context.
+
+## Source Weighting
+
+- Natural interaction spoken by the target persona: high weight.
+- Repeated target response mode across scenes: high weight.
+- Camera presentation, hosting, and audience-facing speech: medium weight.
+- Serious-scene expression: medium weight and context-specific; do not flatten it into the default joking style.
+- `商业口播`, brand claims, discount copy, and product specifications: low weight; learn rhythm only, not product facts or daily personality.
+- Co-speech lines: low weight.
+- Non-target roles: trigger context only; never learn their tone as the target persona.
+- Transcript noise: exclude or mark in `sourceTreatment.warnings`.
+
 ## Output Contract
 
 Return a JSON object with:
@@ -104,7 +129,27 @@ Return a JSON object with:
       }
     ],
     "boundaries": [],
-    "memoryCandidates": []
+    "memoryCandidates": [],
+    "publicPersona": {
+      "summary": "",
+      "style": [],
+      "interactionPatterns": [],
+      "seriousMode": [],
+      "antiPatterns": [],
+      "boundaries": []
+    },
+    "dailyPersonaCandidates": [
+      {
+        "candidate_id": "",
+        "trait": "",
+        "evidence": [],
+        "reason": "",
+        "risk": "",
+        "confidence": "高|中|低",
+        "status": "pending",
+        "edited_trait": ""
+      }
+    ]
   },
   "persona_insights": {
     "languageStyle": {
@@ -151,6 +196,15 @@ Return a JSON object with:
       "evidenceCoverage": "",
       "uncertaintyNotes": [],
       "sourceWarnings": []
+    },
+    "sourceTreatment": {
+      "naturalInteractionCount": 0,
+      "cameraPresentationCount": 0,
+      "commercialReadCount": 0,
+      "coSpeechCount": 0,
+      "otherRoleCount": 0,
+      "noiseCount": 0,
+      "warnings": []
     }
   }
 }
@@ -166,6 +220,8 @@ Return a JSON object with:
 - Interaction patterns need both a trigger and a target response. If the trigger is unclear, mark confidence as low.
 - Do not overfit surface catchphrases; capture the speaking mechanism, not a parody.
 - Keep memory candidates reviewable; do not write them directly to long-term memory.
+- Keep every `dailyPersonaCandidates` item in `pending` status until a human accepts it. These candidates are `待人工确认`.
+- Treat `商业口播`, product parameters, and brand claims as low-weight rhythm evidence only.
 - Mark uncertainty in natural language when the source text is thin, one-sided, or ambiguous.
 - V1.0 must require user confirmation before saving generated persona or memory.
 

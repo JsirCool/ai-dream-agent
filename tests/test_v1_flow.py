@@ -350,6 +350,37 @@ class V1FlowTest(unittest.TestCase):
         self.assertIn("persona_style_extraction", request_text)
         self.assertIn("Role separation", request_text)
 
+    def test_persona_distillation_prompt_reads_two_layer_persona_skill_contract(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        client = CapturingJsonClient()
+        service = PersonaAIService(self.database_url)
+        service._active_distillation_client = lambda: client  # type: ignore[assignment]
+        run = {
+            "version_id": version["version_id"],
+            "run_id": "run_two_layer_persona_skill",
+            "blogger_name": "测试博主",
+            "profile": "测试博主是一名创作者。",
+            "dialogue_samples": "测试博主：别急，马上。",
+            "stage_json": "{}",
+        }
+
+        service._generate_from_distillation_run(
+            run,
+            [
+                {
+                    "content": "测试博主：别急，马上。",
+                    "extraction": {"replyText": "别急，马上。", "quality": {"score": 0.8}},
+                }
+            ],
+        )
+
+        request_text = dumps(client.messages_by_call[0])
+        self.assertIn("publicPersona", request_text)
+        self.assertIn("dailyPersonaCandidates", request_text)
+        self.assertIn("sourceTreatment", request_text)
+        self.assertIn("商业口播", request_text)
+        self.assertIn("待人工确认", request_text)
+
     def test_persona_consolidation_prompt_reads_consolidation_skill_content(self) -> None:
         version = self._active_version_with_persona_skill_and_provider()
         client = CapturingJsonClient()

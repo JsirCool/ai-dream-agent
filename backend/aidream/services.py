@@ -3268,13 +3268,18 @@ class PersonaAIService:
                     "6. 保留内在张力和反模式，不要把矛盾强行抹平。\n"
                     "7. 如果资料太少、角色混杂或转写噪声多，要在 uncertaintyNotes 或 sourceWarnings 里明确说明。\n"
                     "8. 为了稳定生成，所有数组最多 6 条，每条尽量短；identity 必须是字符串，不要返回数组。\n\n"
+                    "9. 输出两层人设：publicPersona 是可进入默认审核草稿的公开视频人设；dailyPersonaCandidates 是可能受到脚本、镜头表达或剪辑影响的日常人格推断，必须保持 pending 和待人工确认。\n"
+                    "10. 自然互动和跨场景重复反应使用高权重；镜头表达和严肃场景使用中权重；商业口播、品牌参数、合说台词使用低权重。商业口播只能学习表达节奏，不得沉淀产品事实或日常人格。\n"
+                    "11. 在 sourceTreatment 中统计素材处理结果；其他角色只作为触发上下文，转写噪声要排除或警告。\n\n"
                     "请返回如下 JSON，字段必须完整："
                     '{"persona_result":{"identity":"","character":[],"style":[],"preferences":[],'
                     '"mentalModels":[{"name":"","summary":"","evidence":[],"usage":"","limitation":"","confidence":"高|中|低"}],'
                     '"decisionHeuristics":[{"rule":"","scenario":"","evidence":[],"confidence":"高|中|低"}],'
                     '"interactionPatterns":[{"relationshipType":"","triggerType":"","responseMode":"","evidence":[],"confidence":"高|中|低"}],'
                     '"antiPatterns":[],"tensions":[{"tension":"","evidence":[],"handling":""}],'
-                    '"boundaries":[],"memoryCandidates":[]},'
+                    '"boundaries":[],"memoryCandidates":[],"publicPersona":{"summary":"","style":[],"interactionPatterns":[],'
+                    '"seriousMode":[],"antiPatterns":[],"boundaries":[]},"dailyPersonaCandidates":[{"candidate_id":"","trait":"",'
+                    '"evidence":[],"reason":"","risk":"","confidence":"高|中|低","status":"pending","edited_trait":""}]},'
                     '"persona_insights":{"languageStyle":{"tone":[],"patterns":[],"emotions":[],"rhythm":"",'
                     '"forbidden":[],"sentenceFingerprint":{"avgSentenceLength":"","questionRatio":"",'
                     '"analogyDensity":"","firstPersonUsage":"","certaintyLevel":"","transitionHabits":""},'
@@ -3282,7 +3287,9 @@ class PersonaAIService:
                     '"importance":"高|中|低","sourceSummary":""}],"baseMemory":{"background":"","domain":"",'
                     '"values":[],"commonTopics":[],"interactionStyle":""},"distillationMethod":{"sourceMode":"用户粘贴资料",'
                     '"evidenceQuality":"","phases":[],"tripleVerification":"","roleSeparation":""},'
-                    '"qualityChecklist":{"mentalModelsCount":"","evidenceCoverage":"","uncertaintyNotes":[],"sourceWarnings":[]}}}'
+                    '"qualityChecklist":{"mentalModelsCount":"","evidenceCoverage":"","uncertaintyNotes":[],"sourceWarnings":[]},'
+                    '"sourceTreatment":{"naturalInteractionCount":0,"cameraPresentationCount":0,"commercialReadCount":0,'
+                    '"coSpeechCount":0,"otherRoleCount":0,"noiseCount":0,"warnings":[]}}}'
                 ),
             },
         ]
