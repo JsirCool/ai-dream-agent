@@ -1732,6 +1732,12 @@ class AgentService:
         life_context_fields = [tree_id, branch_id, node_id]
         if any(life_context_fields) and not all(life_context_fields):
             raise ServiceError(400, "incomplete_life_context", "tree_id、branch_id、node_id 必须同时提供")
+        if tree_id and branch_id and node_id:
+            from .life_services import LifeTreeService
+
+            node = LifeTreeService(self.database_url).get_node(node_id)
+            if node["tree_id"] != tree_id or node["branch_id"] != branch_id:
+                raise ServiceError(409, "life_context_mismatch", "人生节点与分支上下文不一致")
         preflight_model_client = self._model_client(require_active_provider=True) if frontend_payload else None
         history: list[dict[str, Any]] = []
         with connect(self.database_url) as conn:

@@ -1033,6 +1033,37 @@ class V13LifeTreeRagTest(unittest.TestCase):
         self.assertEqual(conversation_count, 0)
         self.assertEqual(message_count, 0)
 
+    def test_agent_chat_rejects_invalid_life_context_before_writing_conversation(self) -> None:
+        from aidream.life_services import LifeTreeService
+        from aidream.model_client import LocalStubModelClient
+        from aidream.services import AgentService, ServiceError
+
+        version = self._create_version()
+        tree = LifeTreeService(self.database_url).create_tree({"version_id": version["version_id"]})
+        agent = AgentService(self.database_url, LocalStubModelClient())
+
+        with self.assertRaises(ServiceError) as ctx:
+            agent.chat(
+                {
+                    "version_id": version["version_id"],
+                    "channel": "test_console",
+                    "user_input": "这个节点不存在，不应该落库",
+                    "sync_context": True,
+                    "tree_id": tree["tree_id"],
+                    "branch_id": tree["root_branch_id"],
+                    "node_id": "node_missing",
+                }
+            )
+
+        self.assertEqual(ctx.exception.code, "life_node_not_found")
+        with connect(self.database_url) as conn:
+            conversation_count = conn.execute("SELECT COUNT(*) FROM conversation_record").fetchone()[0]
+            message_count = conn.execute("SELECT COUNT(*) FROM conversation_message").fetchone()[0]
+            memory_count = conn.execute("SELECT COUNT(*) FROM memory_item WHERE category = 'conversation_context'").fetchone()[0]
+        self.assertEqual(conversation_count, 0)
+        self.assertEqual(message_count, 0)
+        self.assertEqual(memory_count, 0)
+
     def test_node_conversation_cannot_continue_in_another_life_node(self) -> None:
         from aidream.life_services import LifeTreeService
         from aidream.model_client import LocalStubModelClient
