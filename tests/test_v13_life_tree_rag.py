@@ -977,8 +977,10 @@ class V13LifeTreeRagTest(unittest.TestCase):
 
         request_text = dumps(messages)
         self.assertIn("ai-dream-generation-orchestrator", request_text)
+        self.assertIn("life-node-chat-context", request_text)
         self.assertIn("node-chat-memory-condensation", request_text)
         self.assertIn("scoped-rag-evidence-composition", request_text)
+        self.assertNotIn("node-dialogue-context", request_text)
         self.assertIn("当前节点只能使用祖先节点、当前节点、当前分支已发生事件和当前可见知识", request_text)
 
     def test_agent_chat_without_life_context_keeps_legacy_prompt_and_trace(self) -> None:

@@ -2383,6 +2383,7 @@ class AgentService:
             system_skill_text = SkillContentService().format_prompt_block(
                 [
                     "ai_dream_generation_orchestrator",
+                    "life_node_chat_context",
                     "node_chat_memory_condensation",
                     "scoped_rag_evidence_composition",
                 ]

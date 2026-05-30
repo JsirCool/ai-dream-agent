@@ -33,7 +33,7 @@ description: 当 AI Dream Agent 需要由模型生成、整理、判断或回流
 | --- | --- | --- |
 | `persona_distillation` | 从资料、台词、评价中生成人设草稿 | `persona-style-distillation` |
 | `persona_consolidation` | 多批已确认人设结果全局整合 | `persona-consolidation` |
-| `chat_reply` | 用户和当前人设聊天 | `node-dialogue-context` |
+| `chat_reply` | 用户和当前人设聊天 | `life-node-chat-context` |
 | `node_chat_memory_condensation` | 整理某个节点下的长期聊天记忆 | `node-chat-memory-condensation` |
 | `dream_memory_point_condensation` | 做梦阶段把信号压成短记忆点 | `dream-memory-point-condensation` |
 | `dream_persona_correction_judge` | 判断一轮对话是否需要修人设 | `dream-persona-correction-judge` |
@@ -273,4 +273,3 @@ description: 当 AI Dream Agent 需要由模型生成、整理、判断或回流
 - 是否保留人工确认点。
 - 是否输出可解析结构。
 - 是否记录后续可沉淀的缺失 Skill。
-

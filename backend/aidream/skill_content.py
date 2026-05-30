@@ -10,6 +10,7 @@ from .config import project_root
 SKILL_CONTENT_PATHS: dict[str, str] = {
     "ai_dream_generation_orchestrator": "ai-dream-generation-orchestrator",
     "life_stage_simulation": "life-stage-simulation",
+    "life_node_chat_context": "life-node-chat-context",
     "node_chat_memory_condensation": "node-chat-memory-condensation",
     "scoped_rag_evidence_composition": "scoped-rag-evidence-composition",
     "knowledge_mastery_evaluation": "knowledge-mastery-evaluation",
