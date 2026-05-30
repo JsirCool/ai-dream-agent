@@ -786,7 +786,7 @@ class V13LifeTreeRagTest(unittest.TestCase):
         self.assertEqual(unlock["bindings"][0]["mastery_tier"], 50)
         self.assertEqual([chunk["required_mastery_tier"] for chunk in result["chunks"]], [25])
 
-    def test_knowledge_mastery_prompt_loads_mastery_skill_content(self) -> None:
+    def test_knowledge_mastery_prompt_loads_unlock_and_mastery_skill_content(self) -> None:
         from aidream.knowledge_services import KnowledgeUnlockService
         from aidream.life_services import LifeTreeService
 
@@ -818,6 +818,7 @@ class V13LifeTreeRagTest(unittest.TestCase):
 
         request_text = dumps(capture.messages)
         self.assertEqual(result["mastery_tier"], 50)
+        self.assertIn("knowledge-pack-unlock", request_text)
         self.assertIn("knowledge-mastery-evaluation", request_text)
         self.assertIn("知识包只定义可用知识范围，不改写人生经历", request_text)
 

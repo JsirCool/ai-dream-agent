@@ -13,6 +13,7 @@ SKILL_CONTENT_PATHS: dict[str, str] = {
     "node_chat_memory_condensation": "node-chat-memory-condensation",
     "scoped_rag_evidence_composition": "scoped-rag-evidence-composition",
     "knowledge_mastery_evaluation": "knowledge-mastery-evaluation",
+    "knowledge_pack_unlock": "knowledge-pack-unlock",
     "knowledge_pack_definition": "knowledge-pack-definition",
     "life_event_expansion": "life-event-expansion",
     "intervention_branch_simulation": "intervention-branch-simulation",

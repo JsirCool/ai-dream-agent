@@ -582,9 +582,16 @@ class KnowledgeUnlockService:
             if not self.allow_test_fallback:
                 raise ServiceError(400, "active_provider_required", "请先配置并启用云端模型")
             return self._deterministic_mastery(events)
-        skill_context = SkillContentService().load("knowledge_mastery_evaluation").to_prompt_dict()
+        skill_contexts = [
+            skill.to_prompt_dict()
+            for skill in SkillContentService().load_many(
+                ["knowledge_pack_unlock", "knowledge_mastery_evaluation"]
+            )
+        ]
+        skill_context_by_key = {skill["skill_key"]: skill for skill in skill_contexts}
         prompt = {
-            "skill_context": skill_context,
+            "skill_contexts": skill_contexts,
+            "skill_context": skill_context_by_key.get("knowledge_mastery_evaluation", {}),
             "node": {
                 "age_years": node.get("age_years"),
                 "stage_key": node.get("stage_key"),
@@ -604,6 +611,8 @@ class KnowledgeUnlockService:
                 "pack_key": pack.get("pack_key", ""),
                 "domain_key": pack.get("domain_key", ""),
                 "risk_level": pack.get("risk_level", ""),
+                "unlock_policy": pack.get("unlock_policy", {}),
+                "boundary_policy": pack.get("boundary_policy", {}),
                 "manifest": pack.get("manifest", {}),
             },
         }
@@ -612,7 +621,7 @@ class KnowledgeUnlockService:
                 [
                     {
                         "role": "system",
-                        "content": "你是知识掌握度评估器。优先遵守 user 消息中的 knowledge_mastery_evaluation Skill。只输出 JSON，字段为 mastery_tier 和 mastery_reason。",
+                        "content": "你是知识包自动解锁与掌握度评估器。优先遵守 user 消息中的 knowledge_pack_unlock 和 knowledge_mastery_evaluation Skill。只输出 JSON，字段为 mastery_tier 和 mastery_reason。",
                     },
                     {"role": "user", "content": dumps(prompt)},
                 ],
