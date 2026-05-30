@@ -327,7 +327,7 @@ class V13LifeTreeRagTest(unittest.TestCase):
         self.assertEqual([node["stage_key"] for node in nodes], ["middle_school", "high_school", "college", "early_career"])
         self.assertEqual(nodes[-1]["future_status"], "complete")
 
-    def test_life_simulation_prompt_loads_life_stage_skill_content(self) -> None:
+    def test_life_simulation_prompt_loads_life_stage_and_event_expansion_skill_content(self) -> None:
         from aidream.life_services import LifeSimulationService, LifeTreeService
 
         version = self._create_version()
@@ -362,7 +362,9 @@ class V13LifeTreeRagTest(unittest.TestCase):
 
         request_text = dumps(capture.messages)
         self.assertIn("life-stage-simulation", request_text)
+        self.assertIn("life-event-expansion", request_text)
         self.assertIn("不要读取、引用或暗示后续节点的未来知识", request_text)
+        self.assertIn("阶段小传说明这一时期的大方向", request_text)
 
     def test_life_simulation_marks_missing_skill_and_keeps_old_prompt_fallback(self) -> None:
         from aidream.life_services import LifeSimulationService, LifeTreeService
@@ -402,6 +404,7 @@ class V13LifeTreeRagTest(unittest.TestCase):
         request_text = dumps(capture.messages)
         self.assertEqual(created["stage_key"], "high_school")
         self.assertIn("life_stage_simulation", request_text)
+        self.assertIn("life_event_expansion", request_text)
         self.assertIn("missing", request_text)
         self.assertIn("generation_rules", request_text)
 

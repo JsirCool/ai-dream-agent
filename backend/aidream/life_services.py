@@ -570,19 +570,27 @@ class LifeSimulationService:
             if require_active_provider or not self.allow_test_fallback:
                 raise ServiceError(400, "active_provider_required", "请先配置并启用云端模型")
             return self._deterministic_stage_payload(branch, previous_node, seed, generation_note)
-        skill_context = SkillContentService().load("life_stage_simulation").to_prompt_dict()
+        skill_contexts = [
+            skill.to_prompt_dict()
+            for skill in SkillContentService().load_many(
+                ["life_stage_simulation", "life_event_expansion"]
+            )
+        ]
         result = client.complete(
             [
                 {
                     "role": "system",
-                    "content": "你是人生树模拟器。优先遵守 user 消息中的 life_stage_simulation Skill。只输出 JSON，不要输出 Markdown。",
+                    "content": (
+                        "你是人生树模拟器。优先遵守 user 消息中的 life_stage_simulation "
+                        "和 life_event_expansion Skill。只输出 JSON，不要输出 Markdown。"
+                    ),
                 },
                 {
                     "role": "user",
                     "content": dumps(
                         {
                             "task": "simulate_life_stage",
-                            "skill_context": skill_context,
+                            "skill_contexts": skill_contexts,
                             "branch": {
                                 "branch_name": branch.get("branch_name", ""),
                                 "fork_reason": branch.get("fork_reason", ""),
@@ -598,6 +606,8 @@ class LifeSimulationService:
                                 "只根据当前分支已经发生的经历和干预推演下一阶段。",
                                 "不要引用目标阶段之后才可能发生的未来知识或经历。",
                                 "如果有 generation_note，把它作为本次模拟的临时方向约束。",
+                                "阶段小传说明这一时期的大方向，events 必须展开成可查看、可编辑、可追溯的具体经历。",
+                                "每条事件都要解释人物、场景、原因、过程、结果和长期影响，不能只写抽象标签。",
                             ],
                             "output_contract": {
                                 "stage_biography": "string",
