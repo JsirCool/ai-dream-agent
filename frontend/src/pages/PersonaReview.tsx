@@ -409,6 +409,7 @@ export const PersonaReview: React.FC = () => {
                 ['合说台词', sourceTreatment?.coSpeechCount || 0],
                 ['其他角色', sourceTreatment?.otherRoleCount || 0],
                 ['转写噪声', sourceTreatment?.noiseCount || 0],
+                ['严肃场景', sourceTreatment?.seriousSceneCount || 0],
               ].map(([label, value]) => (
                 <div key={label} className="bg-white px-3 py-3">
                   <div className="text-[11px] font-medium text-gray-400">{label}</div>

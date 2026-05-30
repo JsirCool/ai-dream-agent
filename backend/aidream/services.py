@@ -3248,6 +3248,7 @@ class PersonaAIService:
         extracted_briefs = []
         for chunk in chunks[:18]:
             extracted_briefs.append(_compact_distillation_chunk_for_prompt(chunk))
+        source_treatment = _summarize_persona_source_treatment(run.get("dialogue_samples", ""), blogger_name)
         skill_context = GenerationSkillService().prompt_payload(PERSONA_STYLE_SKILL_KEY)
         messages = [
             {
@@ -3268,6 +3269,7 @@ class PersonaAIService:
                     f"Skill 文件上下文 JSON：\n{dumps(skill_context)}\n\n"
                     f"博主名称：{blogger_name}\n\n"
                     f"博主个人信息：\n{run['profile'][:1800]}\n\n"
+                    f"素材预处理统计 JSON：\n{dumps(source_treatment)}\n\n"
                     f"紧凑切块信号 JSON：\n{dumps(extracted_briefs)}\n\n"
                     "蒸馏要求：\n"
                     "1. 先区分明确资料事实和从对话中推断的表达/性格习惯。\n"
@@ -3299,13 +3301,18 @@ class PersonaAIService:
                     '"evidenceQuality":"","phases":[],"tripleVerification":"","roleSeparation":""},'
                     '"qualityChecklist":{"mentalModelsCount":"","evidenceCoverage":"","uncertaintyNotes":[],"sourceWarnings":[]},'
                     '"sourceTreatment":{"naturalInteractionCount":0,"cameraPresentationCount":0,"commercialReadCount":0,'
-                    '"coSpeechCount":0,"otherRoleCount":0,"noiseCount":0,"warnings":[]}}}'
+                    '"coSpeechCount":0,"otherRoleCount":0,"noiseCount":0,"seriousSceneCount":0,"warnings":[]}}}'
                 ),
             },
         ]
         result = client.complete(messages, classify_safety("人设沉淀"))
         parsed = _extract_json(result.content)
-        return self._normalize_generated_persona(parsed, blogger_name), result
+        normalized = self._normalize_generated_persona(parsed, blogger_name)
+        normalized["persona_insights"]["sourceTreatment"] = _merge_source_treatment(
+            normalized["persona_insights"].get("sourceTreatment", {}),
+            source_treatment,
+        )
+        return normalized, result
 
     def _generate_from_consolidation_run(
         self,
@@ -4544,8 +4551,75 @@ def _normalize_source_treatment(value: dict[str, Any]) -> dict[str, Any]:
         "coSpeechCount": count("coSpeechCount"),
         "otherRoleCount": count("otherRoleCount"),
         "noiseCount": count("noiseCount"),
+        "seriousSceneCount": count("seriousSceneCount"),
         "warnings": _as_string_list(value.get("warnings"))[:10],
     }
+
+
+_PERSONA_CAMERA_PATTERN = re.compile(r"对镜头|大家|兄弟们|粉丝|观众|屏幕前|视频|频道|弹幕|评论区|一键三连|投币|点赞|分享")
+_PERSONA_COMMERCIAL_PATTERN = re.compile(
+    r"口播|读产品|专业讲解|产品|品牌|优惠|免费|权益|福袋|赞助|下单|链接|种草|平替|试用|旗舰|Ultra|搜索|一键三连|投币|点赞|分享",
+    flags=re.IGNORECASE,
+)
+_PERSONA_SERIOUS_PATTERN = re.compile(r"纪念馆|历史|战争|国耻|英雄|烈士|受降|庄重|警钟长鸣|勿忘")
+_PERSONA_NOISE_PATTERN = re.compile(r"(.)\1{7,}|[?？!！]{5,}|[a-zA-Z0-9]{28,}")
+
+
+def _summarize_persona_source_treatment(dialogue_samples: str, target_name: str) -> dict[str, Any]:
+    turns = _parse_dialogue_turns(dialogue_samples)
+    target_turns = [turn for turn in turns if _role_is_target(turn["role"], target_name)]
+    other_role_turns = [turn for turn in turns if not _role_is_target(turn["role"], target_name)]
+    co_speech_turns = [
+        turn
+        for turn in target_turns
+        if _normalize_role_name(turn["role"]) != _normalize_role_name(target_name)
+    ]
+    commercial_turns = [
+        turn for turn in target_turns if _PERSONA_COMMERCIAL_PATTERN.search(f"{turn['scene']} {turn['content']}")
+    ]
+    camera_turns = [
+        turn for turn in target_turns if _PERSONA_CAMERA_PATTERN.search(f"{turn['scene']} {turn['content']}")
+    ]
+    noise_turns = [turn for turn in target_turns if _PERSONA_NOISE_PATTERN.search(turn["content"])]
+    serious_scenes = {
+        turn["scene"]
+        for turn in turns
+        if turn["scene"] and _PERSONA_SERIOUS_PATTERN.search(f"{turn['scene']} {turn['content']}")
+    }
+    low_weight_ids = {id(turn) for turn in [*commercial_turns, *camera_turns, *co_speech_turns, *noise_turns]}
+    warnings: list[str] = []
+    if commercial_turns:
+        warnings.append("检测到商业口播或产品参数：仅可学习表达节奏，不得直接沉淀为日常人格。")
+    if camera_turns:
+        warnings.append("检测到面向镜头表达：需与自然互动分开评估。")
+    if co_speech_turns:
+        warnings.append("检测到合说台词：仅作为低权重表达证据。")
+    if serious_scenes:
+        warnings.append("检测到严肃场景：需要保留语气切换，不能套用默认玩笑密度。")
+    if noise_turns:
+        warnings.append("检测到疑似转写噪声：建议排除或人工复核。")
+    return {
+        "parsedTurnCount": len(turns),
+        "naturalInteractionCount": sum(id(turn) not in low_weight_ids for turn in target_turns),
+        "cameraPresentationCount": len(camera_turns),
+        "commercialReadCount": len(commercial_turns),
+        "coSpeechCount": len(co_speech_turns),
+        "otherRoleCount": len(other_role_turns),
+        "noiseCount": len(noise_turns),
+        "seriousSceneCount": len(serious_scenes),
+        "warnings": warnings,
+    }
+
+
+def _merge_source_treatment(model_value: dict[str, Any], detected_value: dict[str, Any]) -> dict[str, Any]:
+    model_treatment = _normalize_source_treatment(model_value)
+    if not detected_value.get("parsedTurnCount"):
+        return model_treatment
+    detected_treatment = _normalize_source_treatment(detected_value)
+    detected_treatment["warnings"] = list(
+        dict.fromkeys([*detected_treatment["warnings"], *model_treatment["warnings"]])
+    )[:10]
+    return detected_treatment
 
 
 def _compact_distillation_chunk_for_prompt(chunk: dict[str, Any], preview_limit: int = 220) -> dict[str, Any]:

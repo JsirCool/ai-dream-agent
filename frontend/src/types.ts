@@ -130,6 +130,7 @@ export interface PersonaSourceTreatment {
   coSpeechCount: number;
   otherRoleCount: number;
   noiseCount: number;
+  seriousSceneCount?: number;
   warnings: string[];
 }
 

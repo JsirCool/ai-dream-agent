@@ -21,7 +21,7 @@ from aidream.life_services import (
     LifeTreeService,
 )
 from aidream.model_client import LocalStubModelClient
-from aidream.services import AgentService, ServiceError, VersionService
+from aidream.services import AgentService, PersonaAIService, PersonaService, ServiceError, VersionService
 
 
 def assert_true(condition: bool, message: str) -> None:
@@ -326,6 +326,45 @@ def main() -> None:
             {"version_id": version["version_id"], "channel": "test_console", "user_input": "hello", "sync_context": False}
         )
         assert_true(chat["conversation_id"].startswith("conv_"), "legacy no-life chat must still work")
+        saved_persona = PersonaAIService(database_url).save(
+            {
+                "blogger_name": "Persona Smoke",
+                "profile": "Public creator persona",
+                "dialogue_samples": "Persona Smoke: hello",
+                "persona_result": {
+                    "identity": "Public creator persona",
+                    "character": [],
+                    "style": [],
+                    "preferences": [],
+                    "mentalModels": [],
+                    "decisionHeuristics": [],
+                    "interactionPatterns": [],
+                    "antiPatterns": [],
+                    "tensions": [],
+                    "boundaries": [],
+                    "memoryCandidates": [],
+                    "dailyPersonaCandidates": [
+                        {"candidate_id": "daily_trait_1", "trait": "accepted private trait", "status": "accepted"},
+                        {"candidate_id": "daily_trait_2", "trait": "pending script inference", "status": "pending"},
+                    ],
+                },
+                "persona_insights": {
+                    "languageStyle": {},
+                    "baseMemory": {},
+                    "memoryIndex": [],
+                },
+            }
+        )
+        assert_true(
+            saved_persona["persona_result"]["acceptedDailyPersonaTraits"] == ["accepted private trait"],
+            "persona save must apply accepted daily traits only",
+        )
+        persona_context = AgentService(database_url, LocalStubModelClient())._build_chat_persona_context(
+            version["version_id"],
+            PersonaService(database_url).list_personas(version["version_id"]),
+        )
+        assert_true("accepted private trait" in persona_context, "accepted daily trait must enter chat context")
+        assert_true("pending script inference" not in persona_context, "pending daily trait must not enter chat context")
 
         print(
             json.dumps(

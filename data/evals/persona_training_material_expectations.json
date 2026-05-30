@@ -1,0 +1,19 @@
+{
+  "target_name": "贱笑",
+  "description": "Baseline for the two supplied public-video transcript materials. Minimums protect role separation and contamination-risk detection without storing the original private files in the repository.",
+  "minimums": {
+    "scene_count": 60,
+    "turn_count": 480,
+    "target_turn_count": 240,
+    "other_role_count": 240,
+    "trigger_response_pair_count": 200,
+    "target_dialogue_chunk_count": 6,
+    "trigger_response_chunk_count": 8,
+    "natural_interaction_count": 180,
+    "camera_presentation_count": 35,
+    "commercial_read_count": 12,
+    "co_speech_count": 8,
+    "serious_scene_count": 2,
+    "noise_count": 1
+  }
+}

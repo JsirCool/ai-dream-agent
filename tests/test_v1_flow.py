@@ -37,6 +37,7 @@ from aidream.services import (
     _extract_chunk_signals,
 )
 from aidream.utils import dumps, loads
+from scripts.evaluate_persona_training_material import evaluate_material_text, validate_expectations
 from scripts.upgrade_v12 import upgrade_v12
 
 
@@ -381,6 +382,38 @@ class V1FlowTest(unittest.TestCase):
         self.assertIn("商业口播", request_text)
         self.assertIn("待人工确认", request_text)
 
+    def test_persona_distillation_uses_deterministic_source_treatment_counts(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        client = CapturingJsonClient()
+        service = PersonaAIService(self.database_url)
+        service._active_distillation_client = lambda: client  # type: ignore[assignment]
+        normalized, _ = service._generate_from_distillation_run(
+            {
+                "version_id": version["version_id"],
+                "run_id": "run_source_treatment",
+                "blogger_name": "贱笑",
+                "profile": "公开视频创作者。",
+                "dialogue_samples": """
+### 【自然互动】
+**老婆**：你是不是又忘了？
+**贱笑**：等下，听我解释。
+### 【产品体验】
+**贱笑**：（口播）大家点赞，这个产品现在免费试用。
+### 【严肃场景】
+**贱笑&老婆**：（合声）警钟长鸣，勿忘国耻。
+""",
+                "stage_json": "{}",
+            },
+            [],
+        )
+
+        treatment = normalized["persona_insights"]["sourceTreatment"]
+        self.assertEqual(treatment["commercialReadCount"], 1)
+        self.assertEqual(treatment["coSpeechCount"], 1)
+        self.assertEqual(treatment["otherRoleCount"], 1)
+        self.assertEqual(treatment["seriousSceneCount"], 1)
+        self.assertIn("素材预处理统计", dumps(client.messages_by_call[0]))
+
     def test_normalized_persona_keeps_daily_candidates_pending_by_default(self) -> None:
         normalized = PersonaAIService(self.database_url)._normalize_generated_persona(
             {
@@ -507,6 +540,35 @@ class V1FlowTest(unittest.TestCase):
 
         self.assertEqual(confirmed["status"], "saved")
         self.assertEqual(confirmed["save_result"]["persona_result"]["acceptedDailyPersonaTraits"], [])
+
+    def test_persona_training_material_evaluator_separates_contamination_risks(self) -> None:
+        metrics = evaluate_material_text(
+            """
+### 【场景一：自然互动】
+**老婆**：你是不是又忘了？
+**贱笑**：等下，听我解释。
+### 【场景二：产品体验】
+**贱笑**：（口播）大家点赞，一键三连，这个产品现在免费试用。
+### 【场景三：纪念馆】
+**贱笑**：（对镜头，语气庄重）勿忘国耻。
+**贱笑&老婆**：（合声）警钟长鸣。
+""",
+            "贱笑",
+            "fixture.md",
+        )
+
+        self.assertEqual(metrics["scene_count"], 3)
+        self.assertEqual(metrics["turn_count"], 5)
+        self.assertEqual(metrics["target_turn_count"], 4)
+        self.assertEqual(metrics["other_role_count"], 1)
+        self.assertGreaterEqual(metrics["commercial_read_count"], 1)
+        self.assertGreaterEqual(metrics["camera_presentation_count"], 1)
+        self.assertEqual(metrics["co_speech_count"], 1)
+        self.assertGreaterEqual(metrics["serious_scene_count"], 1)
+        self.assertEqual(
+            validate_expectations(metrics, {"minimums": {"target_turn_count": 4, "co_speech_count": 1}}),
+            [],
+        )
 
     def test_persona_consolidation_prompt_reads_consolidation_skill_content(self) -> None:
         version = self._active_version_with_persona_skill_and_provider()

@@ -204,6 +204,7 @@ Return a JSON object with:
       "coSpeechCount": 0,
       "otherRoleCount": 0,
       "noiseCount": 0,
+      "seriousSceneCount": 0,
       "warnings": []
     }
   }
