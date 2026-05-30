@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGenerationPreview, buildLifeSelection, formatLifeSelectionLabel, nodeConversationKey } from './lifeNodeActions';
+import {
+  buildGenerationOutcome,
+  buildGenerationPreview,
+  buildLifeSelection,
+  formatLifeSelectionLabel,
+  nodeConversationKey,
+} from './lifeNodeActions';
 import { LifeBranch, LifeNode } from '../../types';
 
 const branch: LifeBranch = {
@@ -72,4 +78,30 @@ test('generation preview can describe one-click generation to work', () => {
 
   assert.deepEqual(preview.targetStages.map((stage) => stage.stageKey), ['high_school', 'college', 'early_career']);
   assert.equal(preview.requiresOverwriteConfirmation, false);
+});
+
+test('generation outcome summarizes created stages and selected target node', () => {
+  const outcome = buildGenerationOutcome(
+    'to_work',
+    [
+      node('high_school', 2, '高中', '方向选择压力'),
+      node('college', 3, '大学', '专业与身份探索'),
+      node('early_career', 4, '工作', '工作路径启动'),
+    ],
+    'node_early_career',
+  );
+
+  assert.equal(outcome.title, '已生成到工作阶段');
+  assert.equal(outcome.countLabel, '共生成 3 个阶段');
+  assert.deepEqual(outcome.stageLabels, ['高中 / 方向选择压力', '大学 / 专业与身份探索', '工作 / 工作路径启动']);
+  assert.equal(outcome.selectedNodeLabel, '当前已选中：工作 / 工作路径启动');
+  assert.match(outcome.nextStepHint, /右侧查看阶段小传和事件列表/);
+});
+
+test('generation outcome handles one-step generation', () => {
+  const outcome = buildGenerationOutcome('next', [node('high_school', 2, '高中', '方向选择压力')], 'node_high_school');
+
+  assert.equal(outcome.title, '已生成下一阶段');
+  assert.equal(outcome.countLabel, '共生成 1 个阶段');
+  assert.equal(outcome.selectedNodeLabel, '当前已选中：高中 / 方向选择压力');
 });

@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { GitBranch, Plus, Split } from 'lucide-react';
+import { CheckCircle2, GitBranch, Plus, Split, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api, postJson } from '../../lib/api';
 import { useAppContext } from '../../store/AppContext';
 import { LifeBranch, LifeNode, LifeTree } from '../../types';
 import { LifeCanvas } from './LifeCanvas';
 import { LifeInspector } from './LifeInspector';
-import { buildGenerationPreview, buildLifeSelection, LifeGenerationAction } from './lifeNodeActions';
+import {
+  buildGenerationOutcome,
+  buildGenerationPreview,
+  buildLifeSelection,
+  LifeGenerationAction,
+  LifeGenerationOutcome,
+} from './lifeNodeActions';
 import { resolveV13VersionId } from './v13';
 
 export const LifeTreePanel: React.FC = () => {
@@ -22,6 +28,7 @@ export const LifeTreePanel: React.FC = () => {
   const [interventionPrompt, setInterventionPrompt] = useState('中学开始系统学习音乐');
   const [generationAction, setGenerationAction] = useState<LifeGenerationAction | ''>('');
   const [generationNote, setGenerationNote] = useState('');
+  const [generationOutcome, setGenerationOutcome] = useState<LifeGenerationOutcome | null>(null);
 
   const selectedNode = useMemo(
     () => nodes.find((node) => node.node_id === lifeSelection.nodeId) || null,
@@ -95,6 +102,7 @@ export const LifeTreePanel: React.FC = () => {
     if (!versionId) return;
     setLoading(true);
     setMessage('');
+    setGenerationOutcome(null);
     try {
       const tree = await postJson<LifeTree>('/api/life/trees', {
         version_id: versionId,
@@ -114,6 +122,7 @@ export const LifeTreePanel: React.FC = () => {
     if (!lifeSelection.nodeId || !interventionPrompt.trim()) return;
     setLoading(true);
     setMessage('');
+    setGenerationOutcome(null);
     try {
       const result = await postJson<{ branch: LifeBranch; first_node_id: string }>(
         `/api/life/nodes/${encodeURIComponent(lifeSelection.nodeId)}/interventions`,
@@ -135,6 +144,7 @@ export const LifeTreePanel: React.FC = () => {
     setGenerationAction(action);
     setGenerationNote('');
     setMessage('');
+    setGenerationOutcome(null);
   };
 
   const closeGeneration = () => {
@@ -152,7 +162,9 @@ export const LifeTreePanel: React.FC = () => {
         confirm_destructive: true,
         generation_note: generationNote.trim(),
       });
-      setMessage('已生成下一阶段');
+      const outcome = buildGenerationOutcome('next', [created], created.node_id);
+      setGenerationOutcome(outcome);
+      setMessage(outcome.title);
       setGenerationAction('');
       setGenerationNote('');
       await loadTreeDetail(created.tree_id, created.branch_id, created.node_id);
@@ -168,14 +180,17 @@ export const LifeTreePanel: React.FC = () => {
     setLoading(true);
     setMessage('');
     try {
-      const result = await postJson<{ branch_id: string; last_node_id?: string }>(
+      const result = await postJson<{ branch_id: string; last_node_id?: string; nodes?: LifeNode[] }>(
         `/api/life/nodes/${encodeURIComponent(selectedNode.node_id)}/simulate-to-work`,
         {
           confirm_destructive: true,
           generation_note: generationNote.trim(),
         },
       );
-      setMessage('已生成到工作阶段');
+      const createdNodes = Array.isArray(result.nodes) ? result.nodes : [];
+      const outcome = buildGenerationOutcome('to_work', createdNodes, result.last_node_id || '');
+      setGenerationOutcome(outcome);
+      setMessage(outcome.title);
       setGenerationAction('');
       setGenerationNote('');
       await loadTreeDetail(selectedNode.tree_id, result.branch_id, result.last_node_id || selectedNode.node_id);
@@ -276,6 +291,37 @@ export const LifeTreePanel: React.FC = () => {
           </div>
           {message && <p className="text-[12px] font-medium text-gray-500">{message}</p>}
         </div>
+        {generationOutcome && (
+          <div className="mb-3 rounded-[8px] border border-emerald-100 bg-emerald-50 px-3 py-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-emerald-900">
+                  <CheckCircle2 size={15} />
+                  <span>{generationOutcome.title}</span>
+                  <span className="text-[12px] font-semibold text-emerald-700">{generationOutcome.countLabel}</span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {generationOutcome.stageLabels.map((label) => (
+                    <span key={label} className="rounded-[7px] bg-white px-2 py-1 text-[11px] font-semibold text-emerald-800">
+                      {label}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 text-[12px] leading-5 text-emerald-800">
+                  {generationOutcome.selectedNodeLabel}。{generationOutcome.nextStepHint}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGenerationOutcome(null)}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-emerald-700 hover:bg-emerald-100"
+                aria-label="关闭生成结果"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
         <div className="min-h-0 flex-1">
           <LifeCanvas
             branches={branches}

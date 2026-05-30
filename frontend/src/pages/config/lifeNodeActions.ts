@@ -17,6 +17,14 @@ export interface LifeGenerationPreview {
   outputs: string[];
 }
 
+export interface LifeGenerationOutcome {
+  title: string;
+  countLabel: string;
+  stageLabels: string[];
+  selectedNodeLabel: string;
+  nextStepHint: string;
+}
+
 export const LIFE_STAGE_SEQUENCE: LifeStageSeed[] = [
   { stageKey: 'childhood', ageYears: 6, ageLabel: '幼年', milestoneName: '基础性格形成' },
   { stageKey: 'middle_school', ageYears: 13, ageLabel: '中学', milestoneName: '兴趣与同伴关系变化' },
@@ -85,5 +93,30 @@ export const buildGenerationPreview = (
       '性格、关系、技能与身份线索变化',
       '后续知识掌握状态变化',
     ],
+  };
+};
+
+export const formatNodeStageLabel = (node: Pick<LifeNode, 'age_label' | 'milestone_name'>) => (
+  `${node.age_label || '未知阶段'} / ${node.milestone_name || '未命名节点'}`
+);
+
+export const buildGenerationOutcome = (
+  action: LifeGenerationAction,
+  createdNodes: LifeNode[],
+  selectedNodeId = '',
+): LifeGenerationOutcome => {
+  const selectedNode =
+    createdNodes.find((node) => node.node_id === selectedNodeId) ||
+    createdNodes[createdNodes.length - 1];
+  const count = createdNodes.length;
+
+  return {
+    title: action === 'next' ? '已生成下一阶段' : '已生成到工作阶段',
+    countLabel: `共生成 ${count} 个阶段`,
+    stageLabels: createdNodes.map(formatNodeStageLabel),
+    selectedNodeLabel: selectedNode ? `当前已选中：${formatNodeStageLabel(selectedNode)}` : '当前没有新生成节点',
+    nextStepHint: selectedNode
+      ? '可以在右侧查看阶段小传和事件列表，也可以直接进入该节点对话。'
+      : '当前没有可选中的新节点。',
   };
 };
