@@ -2505,6 +2505,9 @@ class AgentService:
                         f"{_truncate_text(item.get('responseMode', ''), 70)}"
                     )
                 lines.append("触发反应：" + "；".join(compact))
+            accepted_daily_traits = _as_string_list(result.get("acceptedDailyPersonaTraits"))[:6]
+            if accepted_daily_traits:
+                lines.append("已确认日常人格：" + "；".join(_truncate_text(item, 70) for item in accepted_daily_traits))
         if forbidden:
             lines.append("不要这样回：" + "；".join(_truncate_text(item, 50) for item in forbidden))
         if not lines:
@@ -2805,7 +2808,11 @@ class PersonaAIService:
             public["source_chunks"] = self._list_distillation_chunks(run_id)
         return public
 
-    def confirm_distillation_run(self, run_id: str) -> dict[str, Any]:
+    def confirm_distillation_run(
+        self,
+        run_id: str,
+        review_payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         run = self._get_distillation_run_row(run_id)
         if not run:
             raise ServiceError(404, "persona_distillation_run_not_found", "人设沉淀任务不存在")
@@ -2815,8 +2822,9 @@ class PersonaAIService:
             return decoded
         if decoded["status"] != "review_ready":
             raise ServiceError(409, "persona_distillation_not_ready", "人设沉淀任务尚未生成可保存的预览。")
-        persona_result = decoded.get("persona_result")
-        persona_insights = decoded.get("persona_insights")
+        reviewed = review_payload if isinstance(review_payload, dict) else {}
+        persona_result = reviewed.get("persona_result") or decoded.get("persona_result")
+        persona_insights = reviewed.get("persona_insights") or decoded.get("persona_insights")
         if not isinstance(persona_result, dict) or not isinstance(persona_insights, dict):
             raise ServiceError(409, "persona_distillation_result_missing", "人设沉淀结果缺失，请重新生成。")
         source_mode = str(decoded.get("stage_detail", {}).get("mode") or "persona_distillation").strip() or "persona_distillation"
@@ -2840,11 +2848,13 @@ class PersonaAIService:
                 """
                 UPDATE persona_distillation_run
                 SET status = 'saved', stage = 'saved', progress = 100, skill_call_id = ?,
-                    stage_json = ?, updated_at = ?, completed_at = ?
+                    result_json = ?, insights_json = ?, stage_json = ?, updated_at = ?, completed_at = ?
                 WHERE run_id = ?
                 """,
                 (
                     saved.get("skill_call_id", ""),
+                    dumps(saved.get("persona_result", {})),
+                    dumps(saved.get("persona_insights", {})),
                     dumps({"message": "用户已确认保存，人设、语料和记忆索引已写入后端。"}),
                     now,
                     now,
@@ -3471,10 +3481,21 @@ class PersonaAIService:
         dialogue_samples = str(payload["dialogue_samples"]).strip()
         source_run_id = str(payload.get("source_run_id", "")).strip()
         source_kind = str(payload.get("source_kind", "persona_confirmed")).strip() or "persona_confirmed"
-        persona_result = payload["persona_result"]
+        persona_result = dict(payload["persona_result"]) if isinstance(payload["persona_result"], dict) else payload["persona_result"]
         persona_insights = payload["persona_insights"]
         if not isinstance(persona_result, dict) or not isinstance(persona_insights, dict):
             raise ServiceError(400, "invalid_persona_payload", "人设结果格式不正确")
+        daily_candidates = [
+            _normalize_daily_persona_candidate(item, index, allow_review_status=True)
+            for index, item in enumerate(_as_dict_list(persona_result.get("dailyPersonaCandidates")))
+            if str(item.get("trait", "")).strip()
+        ]
+        persona_result["dailyPersonaCandidates"] = daily_candidates
+        persona_result["acceptedDailyPersonaTraits"] = [
+            str(item.get("edited_trait") or item.get("trait", "")).strip()
+            for item in daily_candidates
+            if item.get("status") == "accepted" and str(item.get("edited_trait") or item.get("trait", "")).strip()
+        ]
 
         personas = PersonaService(self.database_url)
         personas.create_persona(
@@ -4342,13 +4363,13 @@ class PersonaAIService:
         return model_service.client_for_provider(effective_provider)
 
     def _normalize_generated_persona(self, parsed: dict[str, Any], blogger_name: str) -> dict[str, Any]:
-        persona_result = parsed.get("persona_result") if isinstance(parsed.get("persona_result"), dict) else {}
+        raw_persona_result = parsed.get("persona_result") if isinstance(parsed.get("persona_result"), dict) else {}
         persona_insights = parsed.get("persona_insights") if isinstance(parsed.get("persona_insights"), dict) else {}
         persona_result = {
-            "identity": _stringify_text_value(persona_result.get("identity")) or f"{blogger_name} 的博主人设",
-            "character": _as_string_list(persona_result.get("character")),
-            "style": _as_string_list(persona_result.get("style")),
-            "preferences": _as_string_list(persona_result.get("preferences")),
+            "identity": _stringify_text_value(raw_persona_result.get("identity")) or f"{blogger_name} 的博主人设",
+            "character": _as_string_list(raw_persona_result.get("character")),
+            "style": _as_string_list(raw_persona_result.get("style")),
+            "preferences": _as_string_list(raw_persona_result.get("preferences")),
             "mentalModels": [
                 {
                     "name": str(item.get("name", "")),
@@ -4358,7 +4379,7 @@ class PersonaAIService:
                     "limitation": str(item.get("limitation", "")),
                     "confidence": _normalize_confidence(item.get("confidence")),
                 }
-                for item in _as_dict_list(persona_result.get("mentalModels"))
+                for item in _as_dict_list(raw_persona_result.get("mentalModels"))
             ],
             "decisionHeuristics": [
                 {
@@ -4367,7 +4388,7 @@ class PersonaAIService:
                     "evidence": _as_string_list(item.get("evidence")),
                     "confidence": _normalize_confidence(item.get("confidence")),
                 }
-                for item in _as_dict_list(persona_result.get("decisionHeuristics"))
+                for item in _as_dict_list(raw_persona_result.get("decisionHeuristics"))
             ],
             "interactionPatterns": [
                 {
@@ -4377,20 +4398,26 @@ class PersonaAIService:
                     "evidence": _as_string_list(item.get("evidence")),
                     "confidence": _normalize_confidence(item.get("confidence")),
                 }
-                for item in _as_dict_list(persona_result.get("interactionPatterns"))
+                for item in _as_dict_list(raw_persona_result.get("interactionPatterns"))
             ],
-            "antiPatterns": _as_string_list(persona_result.get("antiPatterns")),
+            "antiPatterns": _as_string_list(raw_persona_result.get("antiPatterns")),
             "tensions": [
                 {
                     "tension": str(item.get("tension", "")),
                     "evidence": _as_string_list(item.get("evidence")),
                     "handling": str(item.get("handling", "")),
                 }
-                for item in _as_dict_list(persona_result.get("tensions"))
+                for item in _as_dict_list(raw_persona_result.get("tensions"))
             ],
-            "boundaries": _as_string_list(persona_result.get("boundaries")),
-            "memoryCandidates": _as_string_list(persona_result.get("memoryCandidates")),
+            "boundaries": _as_string_list(raw_persona_result.get("boundaries")),
+            "memoryCandidates": _as_string_list(raw_persona_result.get("memoryCandidates")),
         }
+        persona_result["publicPersona"] = _normalize_public_persona(raw_persona_result.get("publicPersona"), persona_result)
+        persona_result["dailyPersonaCandidates"] = [
+            _normalize_daily_persona_candidate(item, index)
+            for index, item in enumerate(_as_dict_list(raw_persona_result.get("dailyPersonaCandidates")))
+            if str(item.get("trait", "")).strip()
+        ]
         language_style = persona_insights.get("languageStyle") if isinstance(persona_insights.get("languageStyle"), dict) else {}
         base_memory = persona_insights.get("baseMemory") if isinstance(persona_insights.get("baseMemory"), dict) else {}
         memory_index = persona_insights.get("memoryIndex") if isinstance(persona_insights.get("memoryIndex"), list) else []
@@ -4407,6 +4434,11 @@ class PersonaAIService:
         quality_checklist = (
             persona_insights.get("qualityChecklist")
             if isinstance(persona_insights.get("qualityChecklist"), dict)
+            else {}
+        )
+        source_treatment = (
+            persona_insights.get("sourceTreatment")
+            if isinstance(persona_insights.get("sourceTreatment"), dict)
             else {}
         )
         persona_insights = {
@@ -4457,8 +4489,63 @@ class PersonaAIService:
                 "uncertaintyNotes": _as_string_list(quality_checklist.get("uncertaintyNotes")),
                 "sourceWarnings": _as_string_list(quality_checklist.get("sourceWarnings")),
             },
+            "sourceTreatment": _normalize_source_treatment(source_treatment),
         }
         return {"persona_result": persona_result, "persona_insights": persona_insights}
+
+
+def _normalize_public_persona(value: Any, legacy_result: dict[str, Any]) -> dict[str, Any]:
+    public_persona = value if isinstance(value, dict) else {}
+    return {
+        "summary": _stringify_text_value(public_persona.get("summary")) or str(legacy_result.get("identity", "")),
+        "style": _as_string_list(public_persona.get("style")) or _as_string_list(legacy_result.get("style")),
+        "interactionPatterns": _as_dict_list(public_persona.get("interactionPatterns"))
+        or _as_dict_list(legacy_result.get("interactionPatterns")),
+        "seriousMode": _as_string_list(public_persona.get("seriousMode")),
+        "antiPatterns": _as_string_list(public_persona.get("antiPatterns"))
+        or _as_string_list(legacy_result.get("antiPatterns")),
+        "boundaries": _as_string_list(public_persona.get("boundaries"))
+        or _as_string_list(legacy_result.get("boundaries")),
+    }
+
+
+def _normalize_daily_persona_candidate(
+    item: dict[str, Any],
+    index: int,
+    *,
+    allow_review_status: bool = False,
+) -> dict[str, Any]:
+    status = str(item.get("status", "pending")).strip()
+    if not allow_review_status or status not in {"pending", "accepted", "ignored"}:
+        status = "pending"
+    return {
+        "candidate_id": str(item.get("candidate_id") or f"daily_trait_{index + 1}"),
+        "trait": str(item.get("trait", "")).strip(),
+        "evidence": _as_string_list(item.get("evidence"))[:6],
+        "reason": str(item.get("reason", "")).strip(),
+        "risk": str(item.get("risk", "")).strip(),
+        "confidence": _normalize_confidence(item.get("confidence")),
+        "status": status,
+        "edited_trait": str(item.get("edited_trait", "")).strip(),
+    }
+
+
+def _normalize_source_treatment(value: dict[str, Any]) -> dict[str, Any]:
+    def count(key: str) -> int:
+        try:
+            return max(0, int(value.get(key, 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return {
+        "naturalInteractionCount": count("naturalInteractionCount"),
+        "cameraPresentationCount": count("cameraPresentationCount"),
+        "commercialReadCount": count("commercialReadCount"),
+        "coSpeechCount": count("coSpeechCount"),
+        "otherRoleCount": count("otherRoleCount"),
+        "noiseCount": count("noiseCount"),
+        "warnings": _as_string_list(value.get("warnings"))[:10],
+    }
 
 
 def _compact_distillation_chunk_for_prompt(chunk: dict[str, Any], preview_limit: int = 220) -> dict[str, Any]:

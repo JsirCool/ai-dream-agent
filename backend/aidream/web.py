@@ -288,7 +288,7 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 return
             match = re.fullmatch(r"/api/persona/distillation-runs/([^/]+)/confirm", path)
             if match and method == "POST":
-                self._send_json(persona_ai.confirm_distillation_run(match.group(1)))
+                self._send_json(persona_ai.confirm_distillation_run(match.group(1), payload))
                 return
             match = re.fullmatch(r"/api/persona/distillation-runs/([^/]+)/retry", path)
             if match and method == "POST":

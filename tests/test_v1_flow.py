@@ -381,6 +381,133 @@ class V1FlowTest(unittest.TestCase):
         self.assertIn("商业口播", request_text)
         self.assertIn("待人工确认", request_text)
 
+    def test_normalized_persona_keeps_daily_candidates_pending_by_default(self) -> None:
+        normalized = PersonaAIService(self.database_url)._normalize_generated_persona(
+            {
+                "persona_result": {
+                    "identity": "公开视频创作者",
+                    "dailyPersonaCandidates": [
+                        {
+                            "trait": "冲突时用玩笑缓和",
+                            "confidence": "中",
+                            "evidence": ["晚归场景"],
+                            "risk": "可能是脚本表演",
+                        }
+                    ],
+                },
+                "persona_insights": {"sourceTreatment": {"commercialReadCount": 2}},
+            },
+            "贱笑",
+        )
+
+        candidate = normalized["persona_result"]["dailyPersonaCandidates"][0]
+        self.assertTrue(candidate["candidate_id"].startswith("daily_trait_"))
+        self.assertEqual(candidate["status"], "pending")
+        self.assertEqual(normalized["persona_insights"]["sourceTreatment"]["commercialReadCount"], 2)
+
+    def test_confirmed_persona_save_applies_only_accepted_daily_candidates_to_chat(self) -> None:
+        version = self._active_version_with_persona_skill_and_provider()
+        generated = _minimal_persona_ai_json()
+        generated["persona_result"]["dailyPersonaCandidates"] = [
+            {
+                "candidate_id": "daily_trait_1",
+                "trait": "冲突时先用玩笑缓和",
+                "status": "accepted",
+            },
+            {
+                "candidate_id": "daily_trait_2",
+                "trait": "脚本桥段外推",
+                "status": "pending",
+            },
+        ]
+        saved = PersonaAIService(self.database_url).save(
+            {
+                "blogger_name": "贱笑",
+                "profile": "公开视频创作者",
+                "dialogue_samples": "贱笑：等下，听我解释。",
+                **generated,
+            }
+        )
+
+        self.assertEqual(
+            saved["persona_result"]["acceptedDailyPersonaTraits"],
+            ["冲突时先用玩笑缓和"],
+        )
+        persona = PersonaService(self.database_url).list_personas(version["version_id"])
+        context = AgentService(self.database_url, LocalStubModelClient())._build_chat_persona_context(
+            version["version_id"],
+            persona,
+        )
+        self.assertIn("已确认日常人格：冲突时先用玩笑缓和", context)
+        self.assertNotIn("脚本桥段外推", context)
+
+    def test_confirm_distillation_run_accepts_reviewed_candidates_and_updates_saved_record(self) -> None:
+        self._active_version_with_persona_skill_and_provider()
+        service = PersonaAIService(self.database_url)
+        run = service.create_distillation_run(
+            {
+                "blogger_name": "贱笑",
+                "profile": "公开视频创作者",
+                "dialogue_samples": "贱笑：等下，听我解释。",
+            }
+        )
+        generated = _minimal_persona_ai_json()
+        generated["persona_result"]["dailyPersonaCandidates"] = [
+            {
+                "candidate_id": "daily_trait_1",
+                "trait": "冲突时先用玩笑缓和",
+                "status": "pending",
+            }
+        ]
+        service._update_run(
+            run["run_id"],
+            status="review_ready",
+            stage="review_ready",
+            progress=100,
+            result_json=dumps(generated["persona_result"]),
+            insights_json=dumps(generated["persona_insights"]),
+        )
+        reviewed = loads(dumps(generated), {})
+        reviewed["persona_result"]["dailyPersonaCandidates"][0]["status"] = "accepted"
+
+        confirmed = service.confirm_distillation_run(run["run_id"], reviewed)
+
+        self.assertEqual(
+            confirmed["save_result"]["persona_result"]["acceptedDailyPersonaTraits"],
+            ["冲突时先用玩笑缓和"],
+        )
+        stored = service.get_distillation_run(run["run_id"])
+        self.assertEqual(stored["status"], "saved")
+        self.assertEqual(
+            stored["persona_result"]["acceptedDailyPersonaTraits"],
+            ["冲突时先用玩笑缓和"],
+        )
+
+    def test_confirm_distillation_run_remains_compatible_without_review_payload(self) -> None:
+        self._active_version_with_persona_skill_and_provider()
+        service = PersonaAIService(self.database_url)
+        run = service.create_distillation_run(
+            {
+                "blogger_name": "贱笑",
+                "profile": "公开视频创作者",
+                "dialogue_samples": "贱笑：收到。",
+            }
+        )
+        generated = _minimal_persona_ai_json()
+        service._update_run(
+            run["run_id"],
+            status="review_ready",
+            stage="review_ready",
+            progress=100,
+            result_json=dumps(generated["persona_result"]),
+            insights_json=dumps(generated["persona_insights"]),
+        )
+
+        confirmed = service.confirm_distillation_run(run["run_id"])
+
+        self.assertEqual(confirmed["status"], "saved")
+        self.assertEqual(confirmed["save_result"]["persona_result"]["acceptedDailyPersonaTraits"], [])
+
     def test_persona_consolidation_prompt_reads_consolidation_skill_content(self) -> None:
         version = self._active_version_with_persona_skill_and_provider()
         client = CapturingJsonClient()
