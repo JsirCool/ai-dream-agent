@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '../store/AppContext';
-import { Sparkles, Save, RefreshCw, ChevronRight, UserCircle, Upload } from 'lucide-react';
-import { PersonaDistillationRun, PersonaInsightsDetail, PersonaInsightsResult } from '../types';
+import { Sparkles, RefreshCw, ChevronRight, UserCircle, Upload } from 'lucide-react';
+import { PersonaDistillationRun } from '../types';
 import { api, postJson } from '../lib/api';
+import { buildPersonaReviewSummary } from './personaReviewModel';
 
 export const Persona: React.FC = () => {
   const navigate = useNavigate();
@@ -26,7 +27,6 @@ export const Persona: React.FC = () => {
     setPersonaImportedFileName: setImportedFileName,
     personaIsGenerating: isGenerating,
     setPersonaIsGenerating: setIsGenerating,
-    personaSaveSuccess: saveSuccess,
     setPersonaSaveSuccess: setSaveSuccess,
     personaErrorMessage: errorMessage,
     setPersonaErrorMessage: setErrorMessage,
@@ -171,46 +171,6 @@ export const Persona: React.FC = () => {
     }
   };
 
-  const handleSave = async () => {
-    if (!personaResult) return;
-    setErrorMessage('');
-    setPersona({
-      name: localName,
-      personalInfo: localInfo,
-      dialogueHistory: localHistory
-    });
-    try {
-      if (currentRun?.run_id && currentRun.status === 'review_ready') {
-        const confirmed = await postJson<PersonaDistillationRun>(
-          `/api/persona/distillation-runs/${currentRun.run_id}/confirm`,
-          {}
-        );
-        setCurrentRun(confirmed);
-        if (confirmed.persona_result) setPersonaResult(confirmed.persona_result);
-        if (confirmed.persona_insights) setPersonaInsights(confirmed.persona_insights);
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 3000);
-        return;
-      }
-      const saved = await postJson<{ insights?: PersonaInsightsDetail; persona_insights?: PersonaInsightsDetail }>(
-        '/api/persona/save',
-        {
-          blogger_name: localName,
-          profile: localInfo,
-          dialogue_samples: localHistory,
-          persona_result: personaResult,
-          persona_insights: personaInsights,
-        }
-      );
-      const insights = saved.insights || saved.persona_insights;
-      if (insights) setPersonaInsights(insights);
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : '保存失败，请稍后再试。');
-    }
-  };
-
   const runMessage = currentRun?.stage_detail?.message || (
     currentRun?.status === 'queued' ? '任务已创建，等待开始。' :
     currentRun?.status === 'extracting' ? '正在提取语料特征。' :
@@ -219,6 +179,7 @@ export const Persona: React.FC = () => {
     currentRun?.status === 'saved' ? '已确认保存到后端记忆库。' :
     currentRun?.status === 'failed' ? '人设沉淀失败。' : ''
   );
+  const reviewSummary = personaResult ? buildPersonaReviewSummary(personaResult, personaInsights) : null;
 
   return (
     <div className="flex-1 overflow-y-auto lg:overflow-hidden p-6 lg:p-8 relative flex flex-col items-center bg-[#FAFAFC] z-10">
@@ -344,65 +305,38 @@ export const Persona: React.FC = () => {
           {/* Preview Area */}
           <div className="w-full lg:w-[390px] shrink-0 lg:self-stretch min-h-0">
             {personaResult ? (
-              <div className="bg-white border border-black/[0.06] rounded-[22px] p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] flex flex-col h-full min-h-[420px] lg:min-h-0">
-                <h3 className="text-[15px] font-bold text-black mb-4 flex items-center gap-2">
+              <div className="bg-white border border-black/[0.06] rounded-[22px] p-5 shadow-[0_8px_30px_rgb(0,0,0,0.04)] flex flex-col min-h-[360px]">
+                <h3 className="text-[15px] font-bold text-black flex items-center gap-2">
                   <Sparkles size={17} className="text-black" />
-                  <span className="bg-gradient-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent">AI 生成人设预览</span>
+                  人设草稿已生成
                 </h3>
-                
-                <div className="space-y-3 flex-1 min-h-0 overflow-y-auto overscroll-contain pr-2 custom-scrollbar">
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-bold text-gray-400">身份摘要</div>
-                    <p className="text-[12px] text-gray-800 leading-relaxed font-medium">{personaResult.identity}</p>
-                  </div>
-                  
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-bold text-gray-400">性格与表达特征</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {personaResult.character.map((tag, i) => (
-                        <span key={i} className="px-2.5 py-1 bg-[#F5F5F7] text-gray-700 rounded-lg text-[11px] font-semibold border border-black/[0.04]">
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                <p className="mt-2 text-[12px] leading-5 text-gray-500">
+                  AI 已把公开表达和需要你判断的日常人格推断分开。进入审核后再决定哪些内容会用于长期人设。
+                </p>
 
-                  <div className="space-y-1 outline-none">
-                    <div className="text-[11px] font-bold text-gray-400">常用语言风格</div>
-                    <ul className="text-[12px] text-gray-700 space-y-1 ml-4 list-disc marker:text-gray-300 font-medium">
-                      {personaResult.style.map((item, i) => (
-                        <li key={i} className="pl-1 leading-snug">{item}</li>
-                      ))}
-                    </ul>
+                <div className="mt-5 divide-y divide-black/[0.05] border-y border-black/[0.05]">
+                  <div className="flex items-center justify-between py-3">
+                    <span className="text-[12px] font-medium text-gray-500">公开视频人设</span>
+                    <span className="text-[20px] font-bold text-black">{reviewSummary?.publicSectionCount || 0}</span>
                   </div>
-
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-bold text-gray-400">内容偏好</div>
-                    <ul className="text-[12px] text-gray-700 space-y-1 ml-4 justify-start list-disc marker:text-gray-300 font-medium">
-                      {personaResult.preferences.map((item, i) => (
-                        <li key={i} className="pl-1 leading-snug">{item}</li>
-                      ))}
-                    </ul>
+                  <div className="flex items-center justify-between py-3">
+                    <span className="text-[12px] font-medium text-gray-500">日常人格候选</span>
+                    <span className="text-[20px] font-bold text-black">{reviewSummary?.candidateCount || 0}</span>
                   </div>
-
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-bold text-gray-400">记忆候选项</div>
-                    <ul className="text-[12px] text-gray-700 space-y-1 ml-4 list-disc marker:text-gray-300 font-medium">
-                      {personaResult.memoryCandidates.map((item, i) => (
-                        <li key={i} className="pl-1 leading-snug">{item}</li>
-                      ))}
-                    </ul>
+                  <div className="flex items-center justify-between py-3">
+                    <span className="text-[12px] font-medium text-gray-500">素材注意项</span>
+                    <span className="text-[20px] font-bold text-black">{reviewSummary?.warningCount || 0}</span>
                   </div>
                 </div>
 
-                <div className="mt-4 pt-4 border-t border-black/[0.06] flex gap-2">
+                <div className="mt-auto pt-5 flex flex-col gap-2">
                   <button
-                    onClick={handleSave}
-                    disabled={isGenerating || (currentRun?.status ? currentRun.status !== 'review_ready' : false)}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-[13px] bg-[#FAFAFC] text-black text-[12px] font-semibold border border-black/[0.08] hover:bg-black/[0.02] hover:border-black/[0.15] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => currentRun?.run_id && navigate(`/persona/review/${currentRun.run_id}`)}
+                    disabled={isGenerating || currentRun?.status !== 'review_ready'}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-[13px] bg-black text-white text-[12px] font-semibold hover:bg-gray-800 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Save size={14} />
-                    确认保存
+                    进入审核
+                    <ChevronRight size={14} />
                   </button>
                   <button
                     onClick={handleGenerate}
@@ -413,12 +347,6 @@ export const Persona: React.FC = () => {
                     {isGenerating ? '重新生成中...' : '重新生成'}
                   </button>
                 </div>
-                
-                {saveSuccess && (
-                  <div className="mt-3 p-3 bg-[#F6FDF9] text-[#22C55E] text-[12px] font-medium rounded-xl text-center border border-[#22C55E]/20 shadow-sm flex items-center justify-center gap-2">
-                     已保存人设并生成记忆基础
-                  </div>
-                )}
               </div>
             ) : (
               <div className="h-full min-h-[320px] border-2 border-dashed border-black/[0.08] rounded-[22px] flex flex-col items-center justify-center text-center px-6 bg-white/50 text-gray-400">

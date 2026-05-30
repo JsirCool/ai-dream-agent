@@ -6,6 +6,7 @@ import { Config } from './pages/Config';
 import { Dream } from './pages/Dream';
 import { Growth } from './pages/Growth';
 import { PersonaInsights } from './pages/PersonaInsights';
+import { PersonaReview } from './pages/PersonaReview';
 import { Evaluation } from './pages/Evaluation';
 import { EvaluationResult } from './pages/EvaluationResult';
 import { AppProvider } from './store/AppContext';
@@ -23,6 +24,7 @@ export default function App() {
             <Route path="evaluation" element={<Evaluation />} />
             <Route path="evaluation/results/:runId" element={<EvaluationResult />} />
             <Route path="persona" element={<Persona />} />
+            <Route path="persona/review/:runId" element={<PersonaReview />} />
             <Route path="persona/insights" element={<PersonaInsights />} />
             <Route path="config" element={<Config />} />
           </Route>
