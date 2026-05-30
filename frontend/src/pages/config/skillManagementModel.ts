@@ -303,7 +303,7 @@ export const SYSTEM_SKILL_DEFINITIONS: SystemSkillDefinition[] = [
   {
     key: 'knowledge_pack_unlock',
     name: '知识包自动解锁',
-    status: '规划中',
+    status: '内置',
     category: '知识库',
     description: '根据经历判断技能掌握程度，自动绑定对应知识包和掌握阶梯。',
     triggerRule: '人生节点生成完成后，根据事件和技能变化触发。',

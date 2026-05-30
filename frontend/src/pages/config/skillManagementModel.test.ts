@@ -23,6 +23,10 @@ test('system skills expose editable markdown previews and merge saved overrides'
   assert.ok(SYSTEM_SKILL_DEFINITIONS.find((item) => item.key === 'scoped_rag_evidence_composition'));
   assert.ok(SYSTEM_SKILL_DEFINITIONS.find((item) => item.key === 'life_event_expansion'));
   assert.ok(SYSTEM_SKILL_DEFINITIONS.find((item) => item.key === 'intervention_branch_simulation'));
+  assert.equal(
+    SYSTEM_SKILL_DEFINITIONS.find((item) => item.key === 'knowledge_pack_unlock')?.status,
+    '内置',
+  );
 
   const merged = mergeSystemSkillDrafts(SYSTEM_SKILL_DEFINITIONS, {
     life_stage_simulation: {
