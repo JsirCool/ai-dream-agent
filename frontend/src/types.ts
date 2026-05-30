@@ -97,6 +97,42 @@ export interface PersonaSourceQuality {
   bySourceType: Record<string, { count: number; averageScore: number }>;
 }
 
+export interface PersonaPublicPersona {
+  summary: string;
+  style: string[];
+  interactionPatterns: {
+    relationshipType?: string;
+    triggerType: string;
+    responseMode: string;
+    evidence: string[];
+    confidence: string;
+  }[];
+  seriousMode: string[];
+  antiPatterns: string[];
+  boundaries: string[];
+}
+
+export interface PersonaDailyCandidate {
+  candidate_id: string;
+  trait: string;
+  evidence: string[];
+  reason: string;
+  risk: string;
+  confidence: string;
+  status: 'pending' | 'accepted' | 'ignored';
+  edited_trait: string;
+}
+
+export interface PersonaSourceTreatment {
+  naturalInteractionCount: number;
+  cameraPresentationCount: number;
+  commercialReadCount: number;
+  coSpeechCount: number;
+  otherRoleCount: number;
+  noiseCount: number;
+  warnings: string[];
+}
+
 export interface PersonaInsightsResult {
   identity: string;
   character: string[];
@@ -136,6 +172,9 @@ export interface PersonaInsightsResult {
   boundaries?: string[];
   memoryCandidates: string[];
   evidenceBindings?: PersonaEvidenceBinding[];
+  publicPersona?: PersonaPublicPersona;
+  dailyPersonaCandidates?: PersonaDailyCandidate[];
+  acceptedDailyPersonaTraits?: string[];
 }
 
 export interface PersonaInsightsDetail {
@@ -183,6 +222,7 @@ export interface PersonaInsightsDetail {
     sourceWarnings: string[];
   };
   sourceQuality?: PersonaSourceQuality;
+  sourceTreatment?: PersonaSourceTreatment;
   latestRun?: PersonaDistillationRun | null;
   sourceChunks?: PersonaSourceChunk[];
   persona_result?: PersonaInsightsResult;
