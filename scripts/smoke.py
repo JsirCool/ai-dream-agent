@@ -10,7 +10,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from aidream.database import initialize_database
+from aidream.database import connect, initialize_database
 from aidream.knowledge_services import KnowledgePackService, KnowledgeRetrievalService, KnowledgeUnlockService
 from aidream.life_services import (
     InterventionService,
@@ -238,6 +238,46 @@ def main() -> None:
                 }
             ),
         )
+        with connect(database_url) as conn:
+            conversation_count_before_invalid_context = conn.execute(
+                "SELECT COUNT(*) FROM conversation_record"
+            ).fetchone()[0]
+            message_count_before_invalid_context = conn.execute(
+                "SELECT COUNT(*) FROM conversation_message"
+            ).fetchone()[0]
+            memory_count_before_invalid_context = conn.execute(
+                "SELECT COUNT(*) FROM memory_item WHERE category = 'conversation_context'"
+            ).fetchone()[0]
+        expect_service_error(
+            "life_node_not_found",
+            lambda: AgentService(database_url, LocalStubModelClient()).chat(
+                {
+                    "version_id": version["version_id"],
+                    "channel": "test_console",
+                    "user_input": "This node does not exist and must not persist.",
+                    "sync_context": True,
+                    "tree_id": tree["tree_id"],
+                    "branch_id": fork["branch"]["branch_id"],
+                    "node_id": "node_missing",
+                }
+            ),
+        )
+        with connect(database_url) as conn:
+            assert_true(
+                conn.execute("SELECT COUNT(*) FROM conversation_record").fetchone()[0]
+                == conversation_count_before_invalid_context,
+                "invalid life context must not create a conversation",
+            )
+            assert_true(
+                conn.execute("SELECT COUNT(*) FROM conversation_message").fetchone()[0]
+                == message_count_before_invalid_context,
+                "invalid life context must not create messages",
+            )
+            assert_true(
+                conn.execute("SELECT COUNT(*) FROM memory_item WHERE category = 'conversation_context'").fetchone()[0]
+                == memory_count_before_invalid_context,
+                "invalid life context must not capture node memory",
+            )
 
         fake = FakeVectorStore()
         vector_packs = KnowledgePackService(database_url, vector_store=fake)
