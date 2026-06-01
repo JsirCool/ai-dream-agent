@@ -21,6 +21,7 @@ interface CapabilitySourcePanelProps {
   nodeId: string;
   branchRole: string;
   triggerText: string;
+  initialTaskId?: string;
   onClose: () => void;
 }
 
@@ -42,6 +43,7 @@ export const CapabilitySourcePanel: React.FC<CapabilitySourcePanelProps> = ({
   nodeId,
   branchRole,
   triggerText,
+  initialTaskId = '',
   onClose,
 }) => {
   const [task, setTask] = useState<CapabilityExplorationTask | null>(null);
@@ -69,6 +71,14 @@ export const CapabilitySourcePanel: React.FC<CapabilitySourcePanelProps> = ({
     if (!versionId || !branchId || !nodeId) return () => {
       cancelled = true;
     };
+    if (initialTaskId) {
+      refreshTask(initialTaskId).catch(() => {
+        if (!cancelled) setMessage('能力源任务读取失败');
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     api<{ tasks: CapabilityExplorationTask[] }>(
       `/api/capability/explorations?version_id=${encodeURIComponent(versionId)}&branch_id=${encodeURIComponent(branchId)}&node_id=${encodeURIComponent(nodeId)}`,
     )
@@ -82,7 +92,7 @@ export const CapabilitySourcePanel: React.FC<CapabilitySourcePanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [branchId, nodeId, versionId]);
+  }, [branchId, initialTaskId, nodeId, versionId]);
 
   const startExploration = async () => {
     if (!canApply || !versionId || !treeId || !branchId) return;

@@ -488,6 +488,21 @@ export interface CapabilitySourceCandidate {
   updated_at: string;
 }
 
+export interface CapabilityDreamTarget {
+  tree_id: string;
+  branch_id: string;
+  node_id: string;
+  branch_role: string;
+  created_branch: boolean;
+  source_node_id: string;
+}
+
+export interface CapabilityDreamHandoffResponse {
+  target: CapabilityDreamTarget;
+  task: CapabilityExplorationTask;
+  candidates: CapabilitySourceCandidate[];
+}
+
 export interface CapabilityApplicationResult {
   application_id?: string;
   candidate_id: string;

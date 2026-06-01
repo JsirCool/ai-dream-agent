@@ -489,6 +489,10 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
+            if path == "/api/capability/explorations/from-dream" and method == "POST":
+                self._send_json(capability_sources.create_from_dream(payload), status=HTTPStatus.CREATED)
+                return
+
             if path == "/api/capability/explorations" and method == "POST":
                 self._send_json(capability_sources.create_task(payload), status=HTTPStatus.CREATED)
                 return

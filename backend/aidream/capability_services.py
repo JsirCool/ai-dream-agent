@@ -12,6 +12,8 @@ from .life_services import (
     BRANCH_ROLE_DIRECTED_GROWTH,
     BRANCH_ROLE_DREAM_SIMULATION,
     BRANCH_ROLE_MAIN,
+    InterventionService,
+    LifeTreeService,
     normalize_branch_role,
 )
 from .services import ServiceError, VersionService
@@ -313,6 +315,30 @@ class CapabilitySourceService:
             ModelScopeCapabilityConnector(),
             StaticFinanceFixtureConnector(),
         ]
+
+    def create_from_dream(self, payload: dict[str, Any]) -> dict[str, Any]:
+        version_id = str(payload.get("version_id", "")).strip()
+        trigger_text = str(payload.get("trigger_text", "")).strip()
+        if not version_id:
+            raise ServiceError(400, "invalid_dream_capability_handoff", "version_id is required")
+        if not trigger_text:
+            raise ServiceError(400, "invalid_dream_capability_handoff", "trigger_text is required")
+
+        VersionService(self.database_url).get_version(version_id)
+        target = self._resolve_dream_target(version_id, payload, trigger_text)
+        created = self.create_task(
+            {
+                "version_id": version_id,
+                "tree_id": target["tree_id"],
+                "branch_id": target["branch_id"],
+                "node_id": target["node_id"],
+                "trigger_source": str(payload.get("trigger_source", "dream_run")).strip() or "dream_run",
+                "trigger_ref": str(payload.get("trigger_ref", "")).strip(),
+                "trigger_text": trigger_text,
+            }
+        )
+        explored = self.explore_task(created["task"]["task_id"])
+        return {"target": target, "task": explored["task"], "candidates": explored["candidates"]}
 
     def create_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         version_id = str(payload.get("version_id", "")).strip()
@@ -679,6 +705,160 @@ class CapabilitySourceService:
             "target_id": target_id,
             "status": "applied",
         }
+
+    def _resolve_dream_target(self, version_id: str, payload: dict[str, Any], trigger_text: str) -> dict[str, Any]:
+        tree_id = str(payload.get("tree_id", "")).strip()
+        branch_id = str(payload.get("branch_id", "")).strip()
+        node_id = str(payload.get("node_id", "")).strip()
+        if branch_id and node_id:
+            try:
+                branch = self._get_branch(branch_id)
+                node = self._get_node(node_id)
+                if (
+                    branch.get("tree_id") == (tree_id or branch.get("tree_id"))
+                    and node.get("branch_id") == branch_id
+                    and normalize_branch_role(str(branch.get("branch_role", ""))) != BRANCH_ROLE_MAIN
+                ):
+                    return {
+                        "tree_id": branch["tree_id"],
+                        "branch_id": branch_id,
+                        "node_id": node_id,
+                        "branch_role": normalize_branch_role(str(branch.get("branch_role", ""))),
+                        "created_branch": False,
+                        "source_node_id": str(node.get("node_id", "")),
+                    }
+                tree_id = tree_id or str(branch.get("tree_id", ""))
+            except ServiceError:
+                pass
+
+        tree = self._resolve_tree(version_id, tree_id)
+        source_node = self._resolve_source_node(tree["tree_id"], node_id, trigger_text)
+        existing = self._find_existing_dream_branch(tree["tree_id"], source_node["node_id"], trigger_text)
+        if existing:
+            return existing
+
+        direction = detect_capability_direction(trigger_text)
+        result = InterventionService(self.database_url).create_intervention(
+            source_node["node_id"],
+            {
+                "intervention_type": "dream_capability_source",
+                "prompt": trigger_text,
+                "branch_name": f"梦境能力源：{direction.direction_label}",
+                "branch_role": BRANCH_ROLE_DREAM_SIMULATION,
+                "created_by": "dream_capability_auto",
+            },
+        )
+        return {
+            "tree_id": tree["tree_id"],
+            "branch_id": result["branch"]["branch_id"],
+            "node_id": result["first_node_id"],
+            "branch_role": BRANCH_ROLE_DREAM_SIMULATION,
+            "created_branch": True,
+            "source_node_id": source_node["node_id"],
+        }
+
+    def _resolve_tree(self, version_id: str, tree_id: str = "") -> dict[str, Any]:
+        trees = LifeTreeService(self.database_url)
+        if tree_id:
+            tree = trees.get_tree(tree_id)
+            if tree.get("version_id") != version_id:
+                raise ServiceError(400, "capability_tree_version_mismatch", "Tree does not belong to the requested version")
+            return tree
+        existing = trees.list_trees(version_id)
+        if existing:
+            return existing[0]
+        return trees.create_tree({"version_id": version_id, "life_seed": {"source": "dream_capability_handoff"}})
+
+    def _resolve_source_node(self, tree_id: str, preferred_node_id: str = "", trigger_text: str = "") -> dict[str, Any]:
+        preferred_node: dict[str, Any] | None = None
+        if preferred_node_id:
+            try:
+                node = self._get_node(preferred_node_id)
+                branch = self._get_branch(str(node.get("branch_id", "")))
+                if node.get("tree_id") == tree_id and normalize_branch_role(str(branch.get("branch_role", ""))) == BRANCH_ROLE_MAIN:
+                    preferred_node = node
+            except ServiceError:
+                pass
+        wants_college = any(
+            keyword in trigger_text.lower()
+            for keyword in {"大学", "专业", "college", "major", "university"}
+        )
+        with connect(self.database_url) as conn:
+            college_node = row_to_dict(
+                conn.execute(
+                    """
+                    SELECT n.* FROM life_node n
+                    JOIN life_branch b ON b.branch_id = n.branch_id
+                    WHERE n.tree_id = ? AND b.branch_role = 'main' AND n.stage_key = 'college'
+                    ORDER BY n.node_order ASC
+                    LIMIT 1
+                    """,
+                    (tree_id,),
+                ).fetchone()
+            )
+            first_node = row_to_dict(
+                conn.execute(
+                    """
+                    SELECT n.* FROM life_node n
+                    JOIN life_branch b ON b.branch_id = n.branch_id
+                    WHERE n.tree_id = ? AND b.branch_role = 'main'
+                    ORDER BY n.node_order ASC
+                    LIMIT 1
+                    """,
+                    (tree_id,),
+                ).fetchone()
+            )
+        if preferred_node and (not wants_college or preferred_node.get("stage_key") == "college"):
+            return preferred_node
+        if wants_college and college_node:
+            return college_node
+        if preferred_node:
+            return preferred_node
+        if college_node:
+            return college_node
+        if not first_node:
+            raise ServiceError(404, "life_node_not_found", "No main branch source node was found")
+        return first_node
+
+    def _find_existing_dream_branch(self, tree_id: str, source_node_id: str, trigger_text: str) -> dict[str, Any] | None:
+        with connect(self.database_url) as conn:
+            branch = row_to_dict(
+                conn.execute(
+                    """
+                    SELECT * FROM life_branch
+                    WHERE tree_id = ? AND fork_node_id = ? AND fork_reason = ?
+                      AND branch_role IN ('dream_simulation', 'simulation')
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (tree_id, source_node_id, trigger_text),
+                ).fetchone()
+            )
+            if not branch:
+                return None
+            node = row_to_dict(
+                conn.execute(
+                    "SELECT * FROM life_node WHERE branch_id = ? ORDER BY node_order ASC LIMIT 1",
+                    (branch["branch_id"],),
+                ).fetchone()
+            )
+        if not node:
+            return None
+        return {
+            "tree_id": tree_id,
+            "branch_id": branch["branch_id"],
+            "node_id": node["node_id"],
+            "branch_role": normalize_branch_role(str(branch.get("branch_role", ""))),
+            "created_branch": False,
+            "source_node_id": source_node_id,
+        }
+
+    def _get_node(self, node_id: str) -> dict[str, Any]:
+        with connect(self.database_url) as conn:
+            node = row_to_dict(conn.execute("SELECT * FROM life_node WHERE node_id = ?", (node_id,)).fetchone())
+        if not node:
+            raise ServiceError(404, "life_node_not_found", "Life node was not found")
+        return node
 
     def _get_branch(self, branch_id: str) -> dict[str, Any]:
         with connect(self.database_url) as conn:

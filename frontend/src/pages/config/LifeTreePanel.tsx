@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, GitBranch, Plus, Search, Split, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api, postJson } from '../../lib/api';
@@ -7,7 +7,11 @@ import { LifeBranch, LifeNode, LifeTree } from '../../types';
 import { LifeCanvas } from './LifeCanvas';
 import { CapabilitySourcePanel } from './CapabilitySourcePanel';
 import { LifeInspector } from './LifeInspector';
-import { buildCapabilityTriggerText } from './capabilitySourceModel';
+import {
+  buildCapabilityTriggerText,
+  CapabilitySourceHandoff,
+  consumeCapabilitySourceHandoff,
+} from './capabilitySourceModel';
 import {
   buildGenerationOutcome,
   buildGenerationPreview,
@@ -32,6 +36,10 @@ export const LifeTreePanel: React.FC = () => {
   const [generationNote, setGenerationNote] = useState('');
   const [generationOutcome, setGenerationOutcome] = useState<LifeGenerationOutcome | null>(null);
   const [capabilityPanelOpen, setCapabilityPanelOpen] = useState(false);
+  const [capabilityInitialTaskId, setCapabilityInitialTaskId] = useState('');
+  const capabilityHandoffRef = useRef<CapabilitySourceHandoff | null>(
+    typeof window === 'undefined' ? null : consumeCapabilitySourceHandoff(window.localStorage),
+  );
 
   const selectedNode = useMemo(
     () => nodes.find((node) => node.node_id === lifeSelection.nodeId) || null,
@@ -80,13 +88,21 @@ export const LifeTreePanel: React.FC = () => {
     setBranches(nextBranches);
     setNodes(nextNodes);
 
+    const handoff = capabilityHandoffRef.current;
     const nextNode =
+      (handoff?.treeId === treeId ? nextNodes.find((node) => node.node_id === handoff.nodeId) : null) ||
       nextNodes.find((node) => node.node_id === preferredNodeId) ||
       nextNodes.find((node) => node.node_id === lifeSelection.nodeId) ||
       nextNodes.find((node) => node.branch_id === preferredBranchId) ||
       nextNodes[0];
     if (nextNode) {
       selectNode(nextNode, nextBranches);
+      if (handoff?.treeId === treeId && nextNode.node_id === handoff.nodeId && handoff.openPanel) {
+        setCapabilityInitialTaskId(handoff.taskId);
+        setCapabilityPanelOpen(true);
+        setMessage('已打开梦境能力源候选');
+        capabilityHandoffRef.current = null;
+      }
     } else {
       setLifeSelection({ treeId, branchId: '', nodeId: '' });
     }
@@ -96,7 +112,9 @@ export const LifeTreePanel: React.FC = () => {
     if (!nextVersionId) return;
     const result = await api<{ trees: LifeTree[] }>(`/api/life/trees?version_id=${encodeURIComponent(nextVersionId)}`);
     setTrees(result.trees);
+    const handoff = capabilityHandoffRef.current;
     const nextTree =
+      (handoff ? result.trees.find((tree) => tree.tree_id === handoff.treeId) : null) ||
       result.trees.find((tree) => tree.tree_id === lifeSelection.treeId) ||
       result.trees.find((tree) => tree.tree_id === selectedTreeId) ||
       result.trees[0];
@@ -230,8 +248,10 @@ export const LifeTreePanel: React.FC = () => {
     resolveV13VersionId()
       .then(async (resolved) => {
         if (cancelled) return;
-        setVersionId(resolved);
-        await loadTrees(resolved);
+        const handoffVersionId = capabilityHandoffRef.current?.versionId;
+        const nextVersionId = handoffVersionId || resolved;
+        setVersionId(nextVersionId);
+        await loadTrees(nextVersionId);
       })
       .catch((error) => setMessage(error instanceof Error ? error.message : '加载失败'))
       .finally(() => {
@@ -305,7 +325,10 @@ export const LifeTreePanel: React.FC = () => {
             {message && <p className="text-[12px] font-medium text-gray-500">{message}</p>}
             <button
               type="button"
-              onClick={() => setCapabilityPanelOpen(true)}
+              onClick={() => {
+                setCapabilityInitialTaskId('');
+                setCapabilityPanelOpen(true);
+              }}
               disabled={!selectedNode || !selectedBranch}
               className="inline-flex h-8 items-center gap-2 rounded-[8px] border border-black/[0.08] bg-white px-3 text-[12px] font-semibold text-gray-700 hover:bg-black/[0.04] disabled:opacity-50"
             >
@@ -385,6 +408,7 @@ export const LifeTreePanel: React.FC = () => {
           nodeId={selectedNode.node_id}
           branchRole={selectedBranch.branch_role}
           triggerText={capabilityTriggerText}
+          initialTaskId={capabilityInitialTaskId}
           onClose={() => setCapabilityPanelOpen(false)}
         />
       )}

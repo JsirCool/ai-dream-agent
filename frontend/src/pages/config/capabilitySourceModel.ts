@@ -1,5 +1,24 @@
 export type UiBranchRole = 'main' | 'dream_simulation' | 'directed_growth' | string;
 
+interface HandoffStorage {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => unknown;
+  removeItem: (key: string) => unknown;
+}
+
+export interface CapabilitySourceHandoff {
+  versionId: string;
+  taskId: string;
+  treeId: string;
+  branchId: string;
+  nodeId: string;
+  branchRole: string;
+  triggerText: string;
+  openPanel: boolean;
+}
+
+export const CAPABILITY_SOURCE_HANDOFF_STORAGE_KEY = 'app_capability_source_handoff';
+
 export const normalizeUiBranchRole = (role?: string): UiBranchRole => {
   if (role === 'simulation') return 'dream_simulation';
   return role || '';
@@ -64,4 +83,43 @@ export const buildCapabilityTriggerText = (payload: {
   ]
     .filter(Boolean)
     .join(' / ');
+};
+
+export const normalizeCapabilitySourceHandoff = (value: unknown): CapabilitySourceHandoff | null => {
+  if (!value || typeof value !== 'object') return null;
+  const payload = value as Record<string, unknown>;
+  const handoff: CapabilitySourceHandoff = {
+    versionId: String(payload.versionId || ''),
+    taskId: String(payload.taskId || ''),
+    treeId: String(payload.treeId || ''),
+    branchId: String(payload.branchId || ''),
+    nodeId: String(payload.nodeId || ''),
+    branchRole: normalizeUiBranchRole(String(payload.branchRole || '')),
+    triggerText: String(payload.triggerText || ''),
+    openPanel: payload.openPanel !== false,
+  };
+  if (!handoff.versionId || !handoff.taskId || !handoff.treeId || !handoff.branchId || !handoff.nodeId) return null;
+  if (!canApplyCapabilitySource(handoff.branchRole)) return null;
+  return handoff;
+};
+
+export const writeCapabilitySourceHandoff = (
+  storage: HandoffStorage,
+  handoff: Omit<CapabilitySourceHandoff, 'openPanel'> & { openPanel?: boolean },
+) => {
+  storage.setItem(
+    CAPABILITY_SOURCE_HANDOFF_STORAGE_KEY,
+    JSON.stringify({ ...handoff, openPanel: handoff.openPanel !== false }),
+  );
+};
+
+export const consumeCapabilitySourceHandoff = (storage: HandoffStorage): CapabilitySourceHandoff | null => {
+  try {
+    const raw = storage.getItem(CAPABILITY_SOURCE_HANDOFF_STORAGE_KEY);
+    storage.removeItem(CAPABILITY_SOURCE_HANDOFF_STORAGE_KEY);
+    return raw ? normalizeCapabilitySourceHandoff(JSON.parse(raw)) : null;
+  } catch {
+    storage.removeItem(CAPABILITY_SOURCE_HANDOFF_STORAGE_KEY);
+    return null;
+  }
 };

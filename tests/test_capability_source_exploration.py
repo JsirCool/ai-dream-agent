@@ -144,6 +144,98 @@ class CapabilitySourceExplorationTest(unittest.TestCase):
             )
         )
 
+    def test_dream_handoff_creates_simulation_branch_and_finance_candidates(self) -> None:
+        from aidream.capability_services import CapabilitySourceService
+
+        tree, root_branch, college_node = self._create_tree()
+        service = CapabilitySourceService(self.database_url)
+
+        result = service.create_from_dream(
+            {
+                "version_id": tree["version_id"],
+                "tree_id": tree["tree_id"],
+                "node_id": college_node["node_id"],
+                "branch_id": root_branch["branch_id"],
+                "trigger_source": "dream_run",
+                "trigger_ref": "run_finance",
+                "trigger_text": "梦里我大学选择金融专业，后来做量化投资。",
+            }
+        )
+
+        self.assertEqual(result["target"]["branch_role"], "dream_simulation")
+        self.assertTrue(result["target"]["created_branch"])
+        self.assertNotEqual(result["target"]["branch_id"], root_branch["branch_id"])
+        self.assertEqual(result["task"]["direction_key"], "finance")
+        self.assertEqual(result["task"]["branch_id"], result["target"]["branch_id"])
+        self.assertEqual(result["task"]["node_id"], result["target"]["node_id"])
+        self.assertEqual(result["task"]["status"], "ready")
+        self.assertGreaterEqual(len(result["candidates"]), 3)
+        with connect(self.database_url) as conn:
+            root = conn.execute(
+                "SELECT branch_role FROM life_branch WHERE branch_id = ?",
+                (root_branch["branch_id"],),
+            ).fetchone()
+            root_bindings = conn.execute(
+                "SELECT * FROM knowledge_pack_binding WHERE branch_id = ?",
+                (root_branch["branch_id"],),
+            ).fetchall()
+        self.assertEqual(root["branch_role"], "main")
+        self.assertEqual(len(root_bindings), 0)
+
+    def test_dream_handoff_uses_college_source_for_university_direction(self) -> None:
+        from aidream.capability_services import CapabilitySourceService
+        from aidream.life_services import LifeTreeService
+
+        tree, root_branch, college_node = self._create_tree()
+        trees = LifeTreeService(self.database_url)
+        childhood_node = [node for node in trees.list_nodes(root_branch["branch_id"]) if node["stage_key"] == "childhood"][0]
+        service = CapabilitySourceService(self.database_url)
+
+        result = service.create_from_dream(
+            {
+                "version_id": tree["version_id"],
+                "tree_id": tree["tree_id"],
+                "node_id": childhood_node["node_id"],
+                "branch_id": root_branch["branch_id"],
+                "trigger_source": "dream_run",
+                "trigger_ref": "run_college_source",
+                "trigger_text": "梦里我大学选择金融专业，后来做量化投资。",
+            }
+        )
+        target_node = trees.get_node(result["target"]["node_id"])
+
+        self.assertEqual(result["target"]["source_node_id"], college_node["node_id"])
+        self.assertEqual(target_node["stage_key"], "college")
+
+    def test_dream_handoff_reuses_selected_non_main_branch(self) -> None:
+        from aidream.capability_services import CapabilitySourceService
+
+        tree, _root_branch, branch, node = self._create_branch("dream_simulation")
+        service = CapabilitySourceService(self.database_url)
+        with connect(self.database_url) as conn:
+            before_count = conn.execute("SELECT COUNT(*) FROM life_branch").fetchone()[0]
+
+        result = service.create_from_dream(
+            {
+                "version_id": tree["version_id"],
+                "tree_id": tree["tree_id"],
+                "branch_id": branch["branch_id"],
+                "node_id": node["node_id"],
+                "branch_role": "dream_simulation",
+                "trigger_source": "dream_run",
+                "trigger_ref": "run_existing_branch",
+                "trigger_text": "大学选择金融专业",
+            }
+        )
+
+        with connect(self.database_url) as conn:
+            after_count = conn.execute("SELECT COUNT(*) FROM life_branch").fetchone()[0]
+        self.assertEqual(before_count, after_count)
+        self.assertFalse(result["target"]["created_branch"])
+        self.assertEqual(result["target"]["branch_id"], branch["branch_id"])
+        self.assertEqual(result["target"]["node_id"], node["node_id"])
+        self.assertEqual(result["task"]["direction_key"], "finance")
+
     def test_one_click_apply_binds_material_to_simulation_branch_only(self) -> None:
         from aidream.capability_services import CapabilitySourceService
 
@@ -241,6 +333,7 @@ class CapabilitySourceExplorationTest(unittest.TestCase):
 
         handler_source = inspect.getsource(web.create_handler)
         self.assertIn("/api/capability/explorations", handler_source)
+        self.assertIn("/api/capability/explorations/from-dream", handler_source)
         self.assertIn("/api/capability/explorations/([^/]+)/explore", handler_source)
         self.assertIn("/api/capability/explorations/([^/]+)/apply", handler_source)
         self.assertIn("/api/capability/explorations/([^/]+)/copy-to-branch", handler_source)

@@ -17,9 +17,9 @@ import {
 import { api, postJson } from '../lib/api';
 import type { DreamStep } from '../store/AppContext';
 import { useAppContext } from '../store/AppContext';
-import { CapabilityExplorationTask, CapabilitySourceCandidate, DreamPatch, DreamRun, SourceLineageItem } from '../types';
+import { CapabilityDreamHandoffResponse, DreamPatch, DreamRun, SourceLineageItem } from '../types';
 import { ExplanationCard, SourceTrail, StateBadge } from '../components/FlowCards';
-import { canApplyCapabilitySource } from './config/capabilitySourceModel';
+import { writeCapabilitySourceHandoff } from './config/capabilitySourceModel';
 
 interface DreamObservation {
   observation_id: string;
@@ -355,6 +355,7 @@ export const Dream: React.FC = () => {
     dreamError: error,
     setDreamError: setError,
     lifeSelection,
+    setLifeSelection,
   } = useAppContext();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isMountedRef = useRef(true);
@@ -634,32 +635,37 @@ export const Dream: React.FC = () => {
 
   const exploreDreamCapabilitySources = async () => {
     if (!activeRun) return;
-    if (!lifeSelection.treeId || !lifeSelection.branchId || !lifeSelection.nodeId || !canApplyCapabilitySource(lifeSelection.branchRole)) {
-      setMessage('请先在成长页选中梦境模拟分支或定向成长分支节点。');
-      navigate('/growth');
-      return;
-    }
     setCapabilitySourceBusy(true);
     setError('');
     setMessage('');
     try {
-      const created = await postJson<{
-        task: CapabilityExplorationTask;
-        candidates: CapabilitySourceCandidate[];
-      }>('/api/capability/explorations', {
+      const triggerText = dreamCapabilityTriggerText || activeRun.summary?.headline || '梦境成长方向';
+      const result = await postJson<CapabilityDreamHandoffResponse>('/api/capability/explorations/from-dream', {
         version_id: activeRun.version_id,
         tree_id: lifeSelection.treeId,
         branch_id: lifeSelection.branchId,
         node_id: lifeSelection.nodeId,
+        branch_role: lifeSelection.branchRole,
         trigger_source: 'dream_run',
         trigger_ref: activeRun.patch_id || activeRun.run_id,
-        trigger_text: dreamCapabilityTriggerText || activeRun.summary?.headline || '',
+        trigger_text: triggerText,
       });
-      const explored = await postJson<{
-        task: CapabilityExplorationTask;
-        candidates: CapabilitySourceCandidate[];
-      }>(`/api/capability/explorations/${encodeURIComponent(created.task.task_id)}/explore`, {});
-      setMessage(`已为当前成长节点生成 ${explored.candidates.length} 个能力源候选。`);
+      setLifeSelection({
+        treeId: result.target.tree_id,
+        branchId: result.target.branch_id,
+        nodeId: result.target.node_id,
+        branchRole: result.target.branch_role,
+      });
+      writeCapabilitySourceHandoff(window.localStorage, {
+        versionId: result.task.version_id,
+        taskId: result.task.task_id,
+        treeId: result.target.tree_id,
+        branchId: result.target.branch_id,
+        nodeId: result.target.node_id,
+        branchRole: result.target.branch_role,
+        triggerText: result.task.trigger_text,
+      });
+      setMessage(`已生成 ${result.candidates.length} 个能力源候选，正在打开成长页。`);
       navigate('/growth');
     } catch (err) {
       setError(err instanceof Error ? err.message : '能力源探索失败');
