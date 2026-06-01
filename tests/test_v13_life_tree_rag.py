@@ -212,7 +212,9 @@ class V13LifeTreeRagTest(unittest.TestCase):
         self.assertIn("音乐", fork_nodes[0]["stage_biography"])
         self.assertEqual(result["branch"]["parent_branch_id"], root_branch["branch_id"])
         self.assertEqual(result["branch"]["fork_node_id"], middle_node["node_id"])
-        self.assertEqual(result["branch"]["branch_role"], "simulation")
+        from aidream.life_services import normalize_branch_role
+
+        self.assertEqual(normalize_branch_role(result["branch"]["branch_role"]), "dream_simulation")
         self.assertEqual(result["branch"]["is_trainable"], 0)
         self.assertEqual(result["branch"]["status"], "needs_simulation")
         self.assertEqual(result["intervention"]["target_branch_id"], result["branch"]["branch_id"])

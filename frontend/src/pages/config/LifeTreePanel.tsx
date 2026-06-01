@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, GitBranch, Plus, Split, X } from 'lucide-react';
+import { CheckCircle2, GitBranch, Plus, Search, Split, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api, postJson } from '../../lib/api';
 import { useAppContext } from '../../store/AppContext';
 import { LifeBranch, LifeNode, LifeTree } from '../../types';
 import { LifeCanvas } from './LifeCanvas';
+import { CapabilitySourcePanel } from './CapabilitySourcePanel';
 import { LifeInspector } from './LifeInspector';
+import { buildCapabilityTriggerText } from './capabilitySourceModel';
 import {
   buildGenerationOutcome,
   buildGenerationPreview,
@@ -29,6 +31,7 @@ export const LifeTreePanel: React.FC = () => {
   const [generationAction, setGenerationAction] = useState<LifeGenerationAction | ''>('');
   const [generationNote, setGenerationNote] = useState('');
   const [generationOutcome, setGenerationOutcome] = useState<LifeGenerationOutcome | null>(null);
+  const [capabilityPanelOpen, setCapabilityPanelOpen] = useState(false);
 
   const selectedNode = useMemo(
     () => nodes.find((node) => node.node_id === lifeSelection.nodeId) || null,
@@ -37,6 +40,15 @@ export const LifeTreePanel: React.FC = () => {
   const selectedBranch = useMemo(
     () => branches.find((branch) => branch.branch_id === selectedNode?.branch_id) || null,
     [branches, selectedNode?.branch_id],
+  );
+  const capabilityTriggerText = useMemo(
+    () => buildCapabilityTriggerText({
+      ageLabel: selectedNode?.age_label,
+      milestoneName: selectedNode?.milestone_name,
+      stageBiography: selectedNode?.stage_biography,
+      forkReason: selectedBranch?.fork_reason,
+    }),
+    [selectedBranch?.fork_reason, selectedNode?.age_label, selectedNode?.milestone_name, selectedNode?.stage_biography],
   );
   const generationPreview = useMemo(
     () => (selectedNode && generationAction
@@ -289,7 +301,17 @@ export const LifeTreePanel: React.FC = () => {
           <div className="flex items-center gap-2 text-[14px] font-semibold text-black">
             <GitBranch size={16} /> 人生画布
           </div>
-          {message && <p className="text-[12px] font-medium text-gray-500">{message}</p>}
+          <div className="flex items-center gap-2">
+            {message && <p className="text-[12px] font-medium text-gray-500">{message}</p>}
+            <button
+              type="button"
+              onClick={() => setCapabilityPanelOpen(true)}
+              disabled={!selectedNode || !selectedBranch}
+              className="inline-flex h-8 items-center gap-2 rounded-[8px] border border-black/[0.08] bg-white px-3 text-[12px] font-semibold text-gray-700 hover:bg-black/[0.04] disabled:opacity-50"
+            >
+              <Search size={14} /> 能力源
+            </button>
+          </div>
         </div>
         {generationOutcome && (
           <div className="mb-3 rounded-[8px] border border-emerald-100 bg-emerald-50 px-3 py-2">
@@ -354,6 +376,18 @@ export const LifeTreePanel: React.FC = () => {
         onMessage={setMessage}
         actionBusy={loading}
       />
+
+      {capabilityPanelOpen && selectedNode && selectedBranch && (
+        <CapabilitySourcePanel
+          versionId={versionId}
+          treeId={selectedNode.tree_id}
+          branchId={selectedNode.branch_id}
+          nodeId={selectedNode.node_id}
+          branchRole={selectedBranch.branch_role}
+          triggerText={capabilityTriggerText}
+          onClose={() => setCapabilityPanelOpen(false)}
+        />
+      )}
 
       {generationPreview && selectedNode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4">

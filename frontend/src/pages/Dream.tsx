@@ -17,8 +17,9 @@ import {
 import { api, postJson } from '../lib/api';
 import type { DreamStep } from '../store/AppContext';
 import { useAppContext } from '../store/AppContext';
-import { DreamPatch, DreamRun, SourceLineageItem } from '../types';
+import { CapabilityExplorationTask, CapabilitySourceCandidate, DreamPatch, DreamRun, SourceLineageItem } from '../types';
 import { ExplanationCard, SourceTrail, StateBadge } from '../components/FlowCards';
+import { canApplyCapabilitySource } from './config/capabilitySourceModel';
 
 interface DreamObservation {
   observation_id: string;
@@ -353,6 +354,7 @@ export const Dream: React.FC = () => {
     setDreamMessage: setMessage,
     dreamError: error,
     setDreamError: setError,
+    lifeSelection,
   } = useAppContext();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isMountedRef = useRef(true);
@@ -360,6 +362,7 @@ export const Dream: React.FC = () => {
   const [isLoadingSources, setIsLoadingSources] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [isRollingBack, setIsRollingBack] = useState(false);
+  const [capabilitySourceBusy, setCapabilitySourceBusy] = useState(false);
 
   const openSkillDistillation = (candidateId?: string) => {
     localStorage.setItem('app_config_tab', 'skills');
@@ -385,6 +388,26 @@ export const Dream: React.FC = () => {
     typeof patchData.needs_new_skill === 'boolean' ? patchData.needs_new_skill : newSkillCandidates.length > 0;
   const skillJudgeReason = String(patchData.skill_judge_reason || '');
   const knowledgeGaps = asItems(patchData.knowledge_gaps);
+  const dreamCapabilityTriggerText = useMemo(
+    () => [
+      reviewPlan?.summary,
+      patch?.summary,
+      activeRun?.summary?.headline,
+      skillJudgeReason,
+      ...newSkillCandidates.map((item) => [
+        itemTitle(item, ''),
+        item.what_is_skill,
+        item.skill_purpose,
+        item.why_this_skill,
+      ].filter(Boolean).join(' / ')),
+      ...knowledgeGaps.map((item) => [
+        itemTitle(item, ''),
+        item.content,
+        item.why_it_matters,
+      ].filter(Boolean).join(' / ')),
+    ].filter(Boolean).join('\n'),
+    [activeRun?.summary?.headline, knowledgeGaps, newSkillCandidates, patch?.summary, reviewPlan?.summary, skillJudgeReason],
+  );
   const organization = (patchData.organization as DreamOrganizationTrace | undefined) || undefined;
   const taskLineage = Array.isArray(organization?.task_lineage) ? organization.task_lineage : [];
   const explanation = activeRun?.summary?.explanation;
@@ -606,6 +629,42 @@ export const Dream: React.FC = () => {
       setError(err instanceof Error ? err.message : '回滚失败');
     } finally {
       if (isMountedRef.current) setIsRollingBack(false);
+    }
+  };
+
+  const exploreDreamCapabilitySources = async () => {
+    if (!activeRun) return;
+    if (!lifeSelection.treeId || !lifeSelection.branchId || !lifeSelection.nodeId || !canApplyCapabilitySource(lifeSelection.branchRole)) {
+      setMessage('请先在成长页选中梦境模拟分支或定向成长分支节点。');
+      navigate('/growth');
+      return;
+    }
+    setCapabilitySourceBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const created = await postJson<{
+        task: CapabilityExplorationTask;
+        candidates: CapabilitySourceCandidate[];
+      }>('/api/capability/explorations', {
+        version_id: activeRun.version_id,
+        tree_id: lifeSelection.treeId,
+        branch_id: lifeSelection.branchId,
+        node_id: lifeSelection.nodeId,
+        trigger_source: 'dream_run',
+        trigger_ref: activeRun.patch_id || activeRun.run_id,
+        trigger_text: dreamCapabilityTriggerText || activeRun.summary?.headline || '',
+      });
+      const explored = await postJson<{
+        task: CapabilityExplorationTask;
+        candidates: CapabilitySourceCandidate[];
+      }>(`/api/capability/explorations/${encodeURIComponent(created.task.task_id)}/explore`, {});
+      setMessage(`已为当前成长节点生成 ${explored.candidates.length} 个能力源候选。`);
+      navigate('/growth');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '能力源探索失败');
+    } finally {
+      if (isMountedRef.current) setCapabilitySourceBusy(false);
     }
   };
 
@@ -1168,6 +1227,14 @@ export const Dream: React.FC = () => {
                 <button onClick={() => setStep('process')} className="inline-flex items-center gap-2 rounded-[14px] bg-[#FAFAFC] px-4 py-2.5 text-[13px] font-bold text-gray-600">
                   <ArrowLeft size={15} />
                   返回处理
+                </button>
+                <button
+                  onClick={exploreDreamCapabilitySources}
+                  disabled={!activeRun || capabilitySourceBusy}
+                  className="inline-flex items-center gap-2 rounded-[14px] bg-emerald-50 px-4 py-2.5 text-[13px] font-bold text-emerald-700 disabled:opacity-40"
+                >
+                  {capabilitySourceBusy ? <RefreshCw size={15} className="animate-spin" /> : <Search size={15} />}
+                  探索能力源
                 </button>
                 {patch?.status === 'applied' ? (
                   <button onClick={rollbackPatch} disabled={isRollingBack || !rollback?.can_rollback} className="inline-flex items-center gap-2 rounded-[14px] bg-white border border-black/[0.08] px-4 py-2.5 text-[13px] font-bold text-gray-700 disabled:opacity-40">

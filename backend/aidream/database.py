@@ -134,6 +134,86 @@ def _run_lightweight_migrations(conn: sqlite3.Connection) -> None:
           )
         """
     )
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS capability_exploration_task (
+          task_id TEXT PRIMARY KEY,
+          version_id TEXT NOT NULL,
+          tree_id TEXT NOT NULL,
+          branch_id TEXT NOT NULL,
+          node_id TEXT NOT NULL DEFAULT '',
+          branch_role TEXT NOT NULL DEFAULT '',
+          direction_key TEXT NOT NULL,
+          direction_label TEXT NOT NULL,
+          trigger_source TEXT NOT NULL DEFAULT 'manual',
+          trigger_ref TEXT NOT NULL DEFAULT '',
+          trigger_text TEXT NOT NULL DEFAULT '',
+          search_plan_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'pending',
+          status_reason TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+          FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_capability_task_scope
+        ON capability_exploration_task(version_id, tree_id, branch_id, node_id);
+
+        CREATE INDEX IF NOT EXISTS idx_capability_task_direction
+        ON capability_exploration_task(direction_key, status);
+
+        CREATE TABLE IF NOT EXISTS capability_source_candidate (
+          candidate_id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          source_kind TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          title TEXT NOT NULL,
+          source_url TEXT NOT NULL DEFAULT '',
+          license_text TEXT NOT NULL DEFAULT '',
+          risk_level TEXT NOT NULL DEFAULT 'medium',
+          summary TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL DEFAULT '',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          download_status TEXT NOT NULL DEFAULT 'metadata_only',
+          check_status TEXT NOT NULL DEFAULT 'pending',
+          apply_status TEXT NOT NULL DEFAULT 'pending',
+          score REAL NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (task_id) REFERENCES capability_exploration_task(task_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_capability_candidate_task
+        ON capability_source_candidate(task_id, apply_status, check_status);
+
+        CREATE TABLE IF NOT EXISTS capability_application (
+          application_id TEXT PRIMARY KEY,
+          candidate_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          version_id TEXT NOT NULL,
+          tree_id TEXT NOT NULL,
+          branch_id TEXT NOT NULL,
+          node_id TEXT NOT NULL DEFAULT '',
+          direction_key TEXT NOT NULL,
+          target_type TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          effect_type TEXT NOT NULL DEFAULT 'branch_knowledge',
+          is_callable INTEGER NOT NULL DEFAULT 0,
+          apply_status TEXT NOT NULL DEFAULT 'applied',
+          apply_report_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (candidate_id) REFERENCES capability_source_candidate(candidate_id) ON DELETE CASCADE,
+          FOREIGN KEY (task_id) REFERENCES capability_exploration_task(task_id) ON DELETE CASCADE,
+          FOREIGN KEY (tree_id) REFERENCES life_tree(tree_id) ON DELETE CASCADE,
+          FOREIGN KEY (branch_id) REFERENCES life_branch(branch_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_capability_application_scope
+        ON capability_application(version_id, tree_id, branch_id, node_id, direction_key);
+        """
+    )
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:

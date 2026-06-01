@@ -302,7 +302,7 @@ export interface LifeBranch {
   branch_name: string;
   fork_reason: string;
   branch_depth: number;
-  branch_role: 'main' | 'simulation' | string;
+  branch_role: 'main' | 'simulation' | 'dream_simulation' | 'directed_growth' | string;
   is_trainable: number;
   status: string;
   created_at: string;
@@ -447,6 +447,53 @@ export interface KnowledgeSearchResult {
   chunk_ids: string[];
   scores: Record<string, number>;
   chunks: KnowledgeChunkHit[];
+}
+
+export interface CapabilityExplorationTask {
+  task_id: string;
+  version_id: string;
+  tree_id: string;
+  branch_id: string;
+  node_id: string;
+  branch_role: string;
+  direction_key: string;
+  direction_label: string;
+  trigger_source: string;
+  trigger_ref: string;
+  trigger_text: string;
+  search_plan?: Record<string, unknown>;
+  status: string;
+  status_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CapabilitySourceCandidate {
+  candidate_id: string;
+  task_id: string;
+  source_kind: string;
+  platform: string;
+  title: string;
+  source_url: string;
+  license_text: string;
+  risk_level: string;
+  summary: string;
+  content?: string;
+  metadata?: Record<string, unknown>;
+  download_status: string;
+  check_status: string;
+  apply_status: string;
+  score: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CapabilityApplicationResult {
+  application_id?: string;
+  candidate_id: string;
+  target_type: string;
+  target_id: string;
+  status: string;
 }
 
 export interface ChatReplyExplanation extends FlowExplanation {

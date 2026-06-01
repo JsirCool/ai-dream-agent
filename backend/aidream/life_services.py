@@ -42,6 +42,31 @@ DEFAULT_LIFE_NODES = [
     },
 ]
 
+BRANCH_ROLE_MAIN = "main"
+BRANCH_ROLE_DREAM_SIMULATION = "dream_simulation"
+BRANCH_ROLE_DIRECTED_GROWTH = "directed_growth"
+BRANCH_ROLE_LEGACY_SIMULATION = "simulation"
+
+
+def normalize_branch_role(role: str) -> str:
+    value = str(role or "").strip()
+    if value == BRANCH_ROLE_LEGACY_SIMULATION:
+        return BRANCH_ROLE_DREAM_SIMULATION
+    if value in {BRANCH_ROLE_MAIN, BRANCH_ROLE_DREAM_SIMULATION, BRANCH_ROLE_DIRECTED_GROWTH}:
+        return value
+    return value
+
+
+def display_branch_role(role: str) -> str:
+    normalized = normalize_branch_role(role)
+    if normalized == BRANCH_ROLE_MAIN:
+        return "主分支"
+    if normalized == BRANCH_ROLE_DIRECTED_GROWTH:
+        return "定向成长分支"
+    if normalized == BRANCH_ROLE_DREAM_SIMULATION:
+        return "梦境模拟分支"
+    return "模拟分支"
+
 
 class LifeTreeService:
     def __init__(self, database_url: str) -> None:
@@ -865,6 +890,9 @@ class InterventionService:
         intervention_id = new_id("intervention")
         first_new_node_id = new_id("node")
         snapshot_id = new_id("state")
+        requested_branch_role = normalize_branch_role(str(payload.get("branch_role", BRANCH_ROLE_DREAM_SIMULATION)))
+        if requested_branch_role not in {BRANCH_ROLE_DREAM_SIMULATION, BRANCH_ROLE_DIRECTED_GROWTH}:
+            requested_branch_role = BRANCH_ROLE_DREAM_SIMULATION
 
         with connect(self.database_url) as conn:
             parent_branch = row_to_dict(
@@ -886,7 +914,7 @@ class InterventionService:
                   branch_id, tree_id, parent_branch_id, fork_node_id,
                   branch_key, branch_name, fork_reason, branch_depth,
                   branch_role, is_trainable, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'simulation', 0, 'needs_simulation', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'needs_simulation', ?, ?)
                 """,
                 (
                     branch_id,
@@ -897,6 +925,7 @@ class InterventionService:
                     str(payload.get("branch_name") or f"{fork_node['age_label']}干预分支"),
                     prompt,
                     int(parent_branch["branch_depth"]) + 1,
+                    requested_branch_role,
                     now,
                     now,
                 ),

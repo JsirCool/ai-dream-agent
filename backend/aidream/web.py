@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .config import Settings, project_root
+from .capability_services import CapabilitySourceService
 from .database import initialize_database
 from .model_client import build_model_client
 from .services import (
@@ -119,6 +120,7 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
             knowledge_gaps = KnowledgeGapService(context.settings.database_url)
             knowledge_unlocks = KnowledgeUnlockService(context.settings.database_url)
             knowledge_templates = KnowledgeDefinitionTemplateService()
+            capability_sources = CapabilitySourceService(context.settings.database_url)
 
             if method == "GET" and path == "/api/health":
                 model_settings = model_providers.list_providers()
@@ -472,6 +474,43 @@ def create_handler(context: AppContext) -> type[BaseHTTPRequestHandler]:
             match = re.fullmatch(r"/api/life/nodes/([^/]+)/interventions", path)
             if match and method == "POST":
                 self._send_json(interventions.create_intervention(match.group(1), payload), status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/capability/explorations" and method == "GET":
+                version_id = query.get("version_id") or versions.active_version()["version_id"]
+                self._send_json(
+                    {
+                        "tasks": capability_sources.list_tasks(
+                            version_id,
+                            query.get("branch_id"),
+                            query.get("node_id"),
+                        )
+                    }
+                )
+                return
+
+            if path == "/api/capability/explorations" and method == "POST":
+                self._send_json(capability_sources.create_task(payload), status=HTTPStatus.CREATED)
+                return
+
+            match = re.fullmatch(r"/api/capability/explorations/([^/]+)", path)
+            if match and method == "GET":
+                self._send_json(capability_sources.get_task(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/capability/explorations/([^/]+)/explore", path)
+            if match and method == "POST":
+                self._send_json(capability_sources.explore_task(match.group(1)))
+                return
+
+            match = re.fullmatch(r"/api/capability/explorations/([^/]+)/apply", path)
+            if match and method == "POST":
+                self._send_json(capability_sources.apply_candidates(match.group(1), payload))
+                return
+
+            match = re.fullmatch(r"/api/capability/explorations/([^/]+)/copy-to-branch", path)
+            if match and method == "POST":
+                self._send_json(capability_sources.copy_task_to_branch(match.group(1), payload), status=HTTPStatus.CREATED)
                 return
 
             if path == "/api/knowledge/packs" and method == "GET":

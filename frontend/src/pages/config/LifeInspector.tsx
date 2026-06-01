@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Brain, MessageCircle, Play, Plus, RefreshCw } from 'lucide-react';
 import { ApiError, api, postJson } from '../../lib/api';
 import { KnowledgeSearchResult, LifeBranch, LifeEvent, LifeNode, LifeNodeMemoryItem } from '../../types';
+import { formatCapabilityBranchRole } from './capabilitySourceModel';
 import { buildLifeNodeEvidenceQuery, buildLifeNodeEvidenceSummary } from './lifeNodeEvidence';
 
 interface LifeInspectorProps {
@@ -185,7 +186,7 @@ export const LifeInspector: React.FC<LifeInspectorProps> = ({
     <aside className="min-h-0 overflow-y-auto rounded-[8px] border border-black/[0.08] bg-white p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[12px] font-semibold text-gray-500">{branch.branch_role === 'main' ? '主分支' : '模拟分支'}</div>
+          <div className="text-[12px] font-semibold text-gray-500">{formatCapabilityBranchRole(branch.branch_role)}</div>
           <h3 className="mt-1 text-[16px] font-bold text-gray-950">{node.age_label} / {node.milestone_name}</h3>
           <p className="mt-1 text-[12px] text-gray-500">{node.stage_key} · age {node.age_years}</p>
         </div>
